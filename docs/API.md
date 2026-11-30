@@ -113,7 +113,8 @@ keeps the latest; the first record sets the value). Returns
 `actorRef` is stored on the record.
 
 Checks run in this order: `quantity`, empty or over-long strings, meter exists, key on a
-non-`sum` meter, period closed, duplicate key, overflow.
+non-`sum` meter, duplicate key, period closed, overflow. A retried event whose key was already
+seen returns `duplicate` even after `closePeriod`.
 
 **Throws** `INVALID_QUANTITY` (negative or non-finite), `INVALID_ARGUMENT`
 (`scope`, `meter`, `subjectRef`, `period`, `idempotencyKey` or `actorRef`
@@ -160,7 +161,8 @@ as `record`.
 `opts`: `{ period?: string; scope?: string }`.
 
 Set `closedAt` on the `(meter, subjectRef, period)` rollup. Later `record`,
-`recordWithLimit` and `adjust` into it throw `PERIOD_CLOSED`, and `usage`
+`recordWithLimit` and `adjust` into it throw `PERIOD_CLOSED` (a retry with an
+already-seen `idempotencyKey` still returns `duplicate`), and `usage`
 reports `closed: true`. Returns `false` when the period has no rollup. Closing
 an already-closed period returns `true` and keeps the original `closedAt`.
 `reset` and `eraseSubject` still delete a closed period. Empty strings are not
@@ -246,23 +248,48 @@ paginated.
 `listUsage(ctx, meter, subjectRef, scope?) → Promise<UsageEntry[]>` (query)
 
 One `{ period, value, count, closed }` entry per period of one meter for a
-subject, ordered by `period` string. Not paginated.
+subject, ordered by `period` string. Not paginated: use
+[`listUsagePage`](#listusagepage) when a subject can have more periods than one
+query may read (32,000 documents).
+
+### `listUsagePage`
+
+`listUsagePage(ctx, meter, subjectRef, paginationOpts, scope?) → Promise<PaginationResult<UsageEntry>>` (query)
+
+One page of [`listUsage`](#listusage), in the same order. `paginationOpts` is
+Convex's `{ numItems, cursor }`: start with `cursor: null`, then pass
+`continueCursor` until `isDone` is `true`.
 
 ### `listSubjectUsage`
 
-`listSubjectUsage(ctx, subjectRef, scope?) → Promise<SubjectUsageEntry[]>` (query)
+`listSubjectUsage(ctx, subjectRef, scopeOrOpts?) → Promise<SubjectUsageEntry[]>` (query)
+
+`scopeOrOpts`: a scope string, or `{ scope?: string; period?: string }`.
 
 One `{ meter, period, value, count, closed }` entry per meter and period for a
 subject in one scope, in the order the rollups were created, oldest first. It is
 not sorted by meter or period: sort in the host if you need that. A period
 cleared by `reset` and recorded again gets a new rollup and moves to the end.
-Not paginated.
+With `period`, only that period's rollups are read, through an index (one per
+meter, in the same creation order), so an invoice for one period stays small however
+long the subject's history is. Not paginated: use
+[`listSubjectUsagePage`](#listsubjectusagepage) to list every period of a
+subject with more rollups than one query may read (32,000 documents).
+
+### `listSubjectUsagePage`
+
+`listSubjectUsagePage(ctx, subjectRef, paginationOpts, scope?) → Promise<PaginationResult<SubjectUsageEntry>>` (query)
+
+One page of [`listSubjectUsage`](#listsubjectusage) without a period filter, in
+the same order. `paginationOpts` is Convex's `{ numItems, cursor }`: start with
+`cursor: null`, then pass `continueCursor` until `isDone` is `true`.
 
 ### `verify`
 
 `verify(ctx, meter, subjectRef, opts?) → Promise<VerifyResult>` (query)
 
-`opts`: `{ period?: string; scope?: string }`.
+`opts`: `{ period?: string; scope?: string; paginationOpts?: PaginationOptions;
+previous?: VerifyResult }`.
 
 Re-fold the surviving records of one period under the meter's aggregation and
 compare. Returns `{ rollupValue, rollupCount, recomputedValue,
@@ -270,8 +297,23 @@ recordsRemaining, consistent }`; `consistent` is
 `rollupValue === recomputedValue` and does not compare counts. It is complete
 only while the period's full record history survives: `recordsRemaining > 0`
 does not rule out partial pruning. With no rollup and no records it returns
-zeros and `consistent: true`. Reads every record of the period (not
-paginated).
+zeros and `consistent: true`.
+
+Without `paginationOpts` it reads every record of the period in one call and
+fails past Convex read limits (32,000 documents). For a larger period, pass
+`paginationOpts` (start with `cursor: null`) and, from the second call on, the
+previous call's result as `previous`; each call folds one page on top of it and
+also returns `isDone` and `continueCursor`. `recomputedValue` and
+`recordsRemaining` are running totals, and `consistent` is final only on the
+call that returns `isDone: true`. Each call is its own query, so call it from an
+action or from the client, not in a loop inside one query.
+
+A paged `verify` is not one snapshot: each page is read in its own transaction,
+so a record written, adjusted or pruned between pages can make `consistent`
+wrong in either direction. For a stable result, page through a closed period
+(`closePeriod` stops new writes) and do not prune it while you verify. On an
+open period, treat `consistent: false` as a reason to re-run, not as proof of
+drift.
 
 **Throws** `METER_NOT_FOUND`.
 
@@ -324,7 +366,8 @@ add one); pruning does not lower it.
 
 ### `VerifyResult`
 
-`{ rollupValue: number; rollupCount: number; recomputedValue: number; recordsRemaining: number; consistent: boolean }`.
+`{ rollupValue: number; rollupCount: number; recomputedValue: number; recordsRemaining: number; consistent: boolean; isDone?: boolean; continueCursor?: string }`.
+`isDone` and `continueCursor` are set only on a paginated `verify` call.
 
 ### `Aggregation`
 

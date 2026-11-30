@@ -4,6 +4,29 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `verify` takes optional `paginationOpts` and `previous` to fold a period with more than 32,000
+  records page by page; a paged call also returns `isDone` and `continueCursor`. Pages are separate
+  transactions, so verify a closed period for a stable result.
+- New `listUsagePage` and `listSubjectUsagePage` queries return one page at a time, so a subject
+  with more than 32,000 rollups can be listed.
+- `listSubjectUsage` takes `{ period }` to read one period through a new index (the README
+  `invoiceLines` example now uses it).
+
+### Changed
+
+- A retried `record`, `recordWithLimit` or `adjust` whose `idempotencyKey` was already seen returns
+  `duplicate` after `closePeriod` instead of throwing `PERIOD_CLOSED`; a new event into a closed
+  period still throws `PERIOD_CLOSED`.
+
+### Fixed
+
+- `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0 stable
+  releases.
+
 ## [0.2.0] - 2026-11-28
 
 ### Changed

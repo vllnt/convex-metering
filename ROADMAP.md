@@ -33,17 +33,16 @@ Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped 
 - `harden-billing-correctness.4` — `done` — **`recordWithLimit`** (atomic check-and-record, closes the read-then-write overage race); **`AGGREGATION_LOCKED`** (no mid-flight aggregation switch); **`IDEMPOTENCY_NOT_SUPPORTED`** (no idempotency on gauges).
 - `harden-billing-correctness.5` — `done` — **lifecycle + GDPR**: batched `reset`, `eraseSubject`, `listMeters` / `listSubjectUsage` discovery, `verify` (reconcile rollup vs records), optional `actorRef` audit field; integer-minor-unit precision documented.
 
-> Deferred to later phases (design-sized): the `./react` `useUsage` hook (`reactive-usage-surface`),
-> an opt-in calendar-agnostic `./period` helper, a self-driving retention cron, and sharded-counter
-> write-sharding for high-throughput rollups (`retention-and-scale`).
+> Deferred to later phases (design-sized): an opt-in calendar-agnostic `./period` helper, a
+> self-driving retention cron, and sharded-counter write-sharding for high-throughput rollups (`retention-and-scale`).
 
-## reactive-usage-surface — `planned`
+## reactive-usage-surface — `in-progress`
 
 Optional `./react` tooling, decided by the front-tooling analysis once a real consumer needs a live
 usage read.
 
 - `reactive-usage-surface.1` — `planned` — re-run the front-tooling usage analysis when the first consumer lands.
-- `reactive-usage-surface.2` — `planned` — `useUsage` hook (a live "8,200 / 10,000 this period" meter) over a re-exported host ref; render-tested + coverage-included; tree-shakeable optional peer deps.
+- `reactive-usage-surface.2` — `done` — `useUsage` hook (a live "8,200 / 10,000 this period" meter) over a re-exported host ref; render-tested + coverage-included; tree-shakeable optional peer deps. Shipped in 0.1.0 as the `./react` entry (`useUsage`, `useUsageList`).
 
 ## billing-integration — `planned`
 
@@ -53,16 +52,18 @@ Make metered usage easy to bill from, without owning pricing.
 - `billing-integration.2` — `planned` — evaluate composing `@convex-dev/aggregate` for cross-subject/period totals at scale (fleet-wide usage reporting) vs per-subject rollups.
 - `billing-integration.3` — `done` — period-close / freeze to snapshot a billed period immutably (shipped as `closePeriod`; see `harden-billing-correctness.2`).
 
-## retention-and-scale — `planned`
+## retention-and-scale — `in-progress`
 
 Bound growth and keep reads O(1) as records accumulate.
 
 - `retention-and-scale.1` — `planned` — optional retention helper / documented cron pattern around `pruneRecords` (host-driven cutoff).
-- `retention-and-scale.2` — `planned` — guard `listUsage` against unbounded period scans for very long-lived subjects (pagination or capped windows).
+- `retention-and-scale.2` — `done` — guard `listUsage` against unbounded period scans for very long-lived subjects (pagination or capped windows). Shipped as `listUsagePage`, `listSubjectUsagePage`, a `period` filter on `listSubjectUsage` and a paginated `verify`.
 
-## first-stable-release — `blocked`
+## first-stable-release — `in-progress`
 
-Promote 0.1.0 (canary) to the first stable release.
+Promote the package from canary to stable releases. 0.1.0 (2026-09-01) and 0.2.0 (2026-11-28) are
+published under the npm `latest` tag; a 1.0.0 commitment is still pending.
 
 - `first-stable-release.1` — `blocked` — needs a real 2nd consumer to satisfy the hub Rule of Three (0.1.0 shipped as an owner-sanctioned override of the graduation hold; the metering boundary vs quota/wallet/aggregate must hold across both consumers).
-- `first-stable-release.2` — `blocked` — depends on `reactive-usage-surface` + `billing-integration` settling the public API before a 1.0.0 commitment.
+- `first-stable-release.2` — `blocked` — depends on `billing-integration` settling the public API before a 1.0.0 commitment (the `./react` hooks shipped in 0.1.0).
+- `first-stable-release.3` — `done` — 0.x stable releases published under `latest` (0.1.0, 0.2.0).

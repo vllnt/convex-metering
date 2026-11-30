@@ -119,8 +119,10 @@ Full reference: [docs/API.md](docs/API.md).
 | [`listMeters(ctx, scope?)`](docs/API.md#listmeters) | `Metering` method, query | Every meter in one scope |
 | [`usage(ctx, meter, subjectRef, opts?)`](docs/API.md#usage) | `Metering` method, query | `{ value, count, closed }` for one period, or `null` |
 | [`listUsage(ctx, meter, subjectRef, scope?)`](docs/API.md#listusage) | `Metering` method, query | Every period of one meter for a subject |
-| [`listSubjectUsage(ctx, subjectRef, scope?)`](docs/API.md#listsubjectusage) | `Metering` method, query | Every meter and period for a subject |
-| [`verify(ctx, meter, subjectRef, opts?)`](docs/API.md#verify) | `Metering` method, query | Recompute a rollup from surviving records and compare |
+| [`listUsagePage(ctx, meter, subjectRef, paginationOpts, scope?)`](docs/API.md#listusagepage) | `Metering` method, query | One page of `listUsage` |
+| [`listSubjectUsage(ctx, subjectRef, scopeOrOpts?)`](docs/API.md#listsubjectusage) | `Metering` method, query | Every meter and period for a subject, or one period with `{ period }` |
+| [`listSubjectUsagePage(ctx, subjectRef, paginationOpts, scope?)`](docs/API.md#listsubjectusagepage) | `Metering` method, query | One page of `listSubjectUsage` |
+| [`verify(ctx, meter, subjectRef, opts?)`](docs/API.md#verify) | `Metering` method, query | Recompute a rollup from surviving records and compare; can page through a large period |
 | [`MeteringComponent`](docs/API.md#meteringcomponent) | `@vllnt/convex-metering` (type) | Type of `components.metering` |
 | [`MeteringOptions`](docs/API.md#meteringoptions) | `@vllnt/convex-metering` (type) | `{ defaultScope?, defaultPeriod? }` |
 | [`DefineMeterOptions`](docs/API.md#definemeteroptions) | `@vllnt/convex-metering` (type) | `{ aggregation?, unit?, scope? }` for `defineMeter` |
@@ -227,10 +229,8 @@ export const invoiceLines = internalQuery({
   args: { subjectRef: v.string(), period: v.string() },
   returns: v.array(v.object({ meter: v.string(), value: v.number(), closed: v.boolean() })),
   handler: async (ctx, { subjectRef, period }) => {
-    const rows = await metering.listSubjectUsage(ctx, subjectRef);
-    return rows
-      .filter((row) => row.period === period)
-      .map(({ meter, value, closed }) => ({ meter, value, closed }));
+    const rows = await metering.listSubjectUsage(ctx, subjectRef, { period });
+    return rows.map(({ meter, value, closed }) => ({ meter, value, closed }));
   },
 });
 ```
@@ -399,8 +399,14 @@ the limit returns `{ recorded: false, reason: "limit_exceeded", value, limit }`.
 - `reset`, `eraseSubject`, `pruneRecords` and `pruneSeen` delete up to `batch`
   rows per pass (default 200, integer 1..500) and schedule the next pass while a
   pass is full. They return only the first pass's count.
-- `listMeters`, `listUsage`, `listSubjectUsage` and `verify` are not paginated:
-  they read every matching row and are subject to Convex read limits.
+- `listMeters`, `listUsage`, `listSubjectUsage` and `verify` read every
+  matching row in one call and fail past Convex read limits (32,000 documents
+  per call). For a subject or period that can grow past that, use
+  `listUsagePage`, `listSubjectUsagePage`, `listSubjectUsage` with
+  `{ period }`, or `verify` with `paginationOpts` (pass each page's result
+  back as `previous`; `consistent` is final once `isDone` is `true`). A paged
+  `verify` reads each page in its own transaction, so writes or prunes between
+  pages can skew it: verify a closed period for a stable result.
 - `listUsage` is sorted by `period` string. `listMeters` returns meters in the
   order they were first defined, and `listSubjectUsage` returns rollups in the
   order they were created (not by meter or period); sort in the host if you
@@ -411,9 +417,9 @@ the limit returns `{ recorded: false, reason: "limit_exceeded", value, limit }`.
   every call records again.
 - Never take `idempotencyKey` from an untrusted client: reusing one key makes
   every later call return `duplicate`, so that usage is not recorded.
-- `PERIOD_CLOSED` is checked before the duplicate check, so retrying an event
-  already recorded into a now-closed period throws instead of returning
-  `duplicate`.
+- The duplicate check runs before the `PERIOD_CLOSED` check, so retrying an
+  event already recorded into a now-closed period returns `duplicate`; a new
+  event into a closed period throws `PERIOD_CLOSED`.
 - `recordWithLimit` records when the projected rollup is `<= limit`. For `max`
   and `last` meters the projection is the new peak or the new value. A
   `limit_exceeded` result does not store the `idempotencyKey`.

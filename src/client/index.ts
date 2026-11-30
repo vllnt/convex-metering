@@ -2,6 +2,8 @@ import type {
   FunctionArgs,
   FunctionReference,
   FunctionReturnType,
+  PaginationOptions,
+  PaginationResult,
 } from "convex/server";
 import type {
   Aggregation,
@@ -118,16 +120,35 @@ export interface MeteringComponent {
       { scope: string; meter: string; subjectRef: string },
       UsageEntry[]
     >;
+    listUsagePage: FunctionReference<
+      "query",
+      "internal",
+      { scope: string; meter: string; subjectRef: string; paginationOpts: PaginationOptions },
+      PaginationResult<UsageEntry>
+    >;
     listSubjectUsage: FunctionReference<
       "query",
       "internal",
-      { scope: string; subjectRef: string },
+      { scope: string; subjectRef: string; period?: string },
       SubjectUsageEntry[]
+    >;
+    listSubjectUsagePage: FunctionReference<
+      "query",
+      "internal",
+      { scope: string; subjectRef: string; paginationOpts: PaginationOptions },
+      PaginationResult<SubjectUsageEntry>
     >;
     verify: FunctionReference<
       "query",
       "internal",
-      { scope: string; meter: string; subjectRef: string; period: string },
+      {
+        scope: string;
+        meter: string;
+        subjectRef: string;
+        period: string;
+        paginationOpts?: PaginationOptions;
+        previous?: { recomputedValue: number; recordsRemaining: number };
+      },
       VerifyResult
     >;
   };
@@ -433,15 +454,51 @@ export class Metering {
     });
   }
 
-  /** Every meter+period rollup for a subject across the scope (invoice line items). */
+  /** One page of {@link Metering.listUsage}, for a subject with more periods than one query may read. */
+  listUsagePage(
+    ctx: RunQueryCtx,
+    meter: string,
+    subjectRef: string,
+    paginationOpts: PaginationOptions,
+    scope?: string,
+  ): Promise<PaginationResult<UsageEntry>> {
+    return ctx.runQuery(this.component.queries.listUsagePage, {
+      scope: this.scopeOf(scope),
+      meter,
+      subjectRef,
+      paginationOpts,
+    });
+  }
+
+  /**
+   * Every meter+period rollup for a subject across the scope (invoice line items).
+   * Pass a scope string, or `{ scope?, period? }`; with `period`, only that
+   * period's rollups are read.
+   */
   listSubjectUsage(
     ctx: RunQueryCtx,
     subjectRef: string,
-    scope?: string,
+    scopeOrOpts?: string | { scope?: string | undefined; period?: string | undefined },
   ): Promise<SubjectUsageEntry[]> {
+    const opts = typeof scopeOrOpts === "object" ? scopeOrOpts : { scope: scopeOrOpts };
     return ctx.runQuery(this.component.queries.listSubjectUsage, {
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
+      ...(opts.period === undefined ? {} : { period: opts.period }),
+    });
+  }
+
+  /** One page of {@link Metering.listSubjectUsage}, for a subject with more rollups than one query may read. */
+  listSubjectUsagePage(
+    ctx: RunQueryCtx,
+    subjectRef: string,
+    paginationOpts: PaginationOptions,
+    scope?: string,
+  ): Promise<PaginationResult<SubjectUsageEntry>> {
+    return ctx.runQuery(this.component.queries.listSubjectUsagePage, {
       scope: this.scopeOf(scope),
       subjectRef,
+      paginationOpts,
     });
   }
 
@@ -449,18 +506,39 @@ export class Metering {
    * Reconcile a `(meter, subject, period)` rollup against its surviving records.
    * `consistent` compares values only; it is complete only when the full record
    * history survives (`recordsRemaining > 0` alone does not rule out pruning).
+   *
+   * Reads every record of the period in one call. For a period with more records
+   * than one query may read, pass `paginationOpts` and the previous page's result
+   * as `previous`; repeat with `continueCursor` until `isDone`, then read
+   * `consistent`. Each page is its own transaction, so writes or prunes between
+   * pages can skew the result; verify a closed period for a stable one.
    */
   verify(
     ctx: RunQueryCtx,
     meter: string,
     subjectRef: string,
-    opts: { period?: string | undefined; scope?: string | undefined } = {},
+    opts: {
+      period?: string | undefined;
+      scope?: string | undefined;
+      paginationOpts?: PaginationOptions | undefined;
+      previous?: VerifyResult | undefined;
+    } = {},
   ): Promise<VerifyResult> {
+    const { paginationOpts, previous } = opts;
     return ctx.runQuery(this.component.queries.verify, {
       scope: this.scopeOf(opts.scope),
       meter,
       subjectRef,
       period: this.periodOf(opts.period),
+      ...(paginationOpts === undefined ? {} : { paginationOpts }),
+      ...(previous === undefined
+        ? {}
+        : {
+            previous: {
+              recomputedValue: previous.recomputedValue,
+              recordsRemaining: previous.recordsRemaining,
+            },
+          }),
     });
   }
 }

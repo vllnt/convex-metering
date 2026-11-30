@@ -44,7 +44,8 @@ src/
     ├── convex.config.ts    # defineComponent("metering")
     ├── mutations.ts        # defineMeter, record, recordWithLimit, adjust, closePeriod,
     │                       #   reset, eraseSubject, pruneRecords, pruneSeen
-    ├── queries.ts          # getMeter, listMeters, usage, listUsage, listSubjectUsage, verify
+    ├── queries.ts          # getMeter, listMeters, usage, listUsage(Page), listSubjectUsage(Page),
+    │                       #   verify (optionally paginated)
     └── validators.ts       # shared validators (aggregation, recordResult, limitResult, …)
 scripts/
 ├── check-docs.mjs         # `pnpm check:docs`: the README/llms.txt/docs/API.md/TSDoc contract (CI)
@@ -101,7 +102,8 @@ authenticated — a caller can read/write any subject's usage, so the host MUST 
 
 - **Period freeze (`closePeriod`):** marks a `(meter, subject, period)` rollup `closedAt`; `record` /
   `adjust` / `recordWithLimit` into a frozen period throw `PERIOD_CLOSED`, so a late event can't
-  silently restate an already-invoiced number.
+  silently restate an already-invoiced number. The duplicate check runs first, so a retry of an
+  already-seen key still returns `duplicate`.
 
 - **Signed corrections (`adjust`, sum-only):** refunds/credits/voids post a signed `delta` (may be
   negative) that appends a reversing record and re-folds. The rollup never goes negative
@@ -179,7 +181,7 @@ authenticated — a caller can read/write any subject's usage, so the host MUST 
 
 | Changed | Update in the same commit |
 |---------|--------------------------|
-| Public API (defineMeter/record/recordWithLimit/adjust/closePeriod/reset/eraseSubject/prune*/getMeter/listMeters/usage/listUsage/listSubjectUsage/verify) | README `## API` table, `docs/API.md` heading per export, `llms.txt` context |
+| Public API (defineMeter/record/recordWithLimit/adjust/closePeriod/reset/eraseSubject/prune*/getMeter/listMeters/usage/listUsage(Page)/listSubjectUsage(Page)/verify) | README `## API` table, `docs/API.md` heading per export, `llms.txt` context |
 | Config options / defaults (`defaultScope`, `defaultPeriod`, aggregation, batch) | README `## Limits and gotchas`, `docs/API.md` `Metering` section |
 | Schema / tables / indexes | this file (Architecture), `docs/API.md` |
 | Error codes and messages | README `## Errors and fixes`, `docs/API.md` → `## Error codes` table |

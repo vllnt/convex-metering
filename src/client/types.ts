@@ -138,8 +138,15 @@ export interface VerifyResult {
   rollupCount: number;
   /** The value re-folded from the surviving records; `0` when none survive. */
   recomputedValue: number;
-  /** Records still present; a positive count does not rule out partial pruning. */
+  /**
+   * Records still present; a positive count does not rule out partial pruning. When
+   * paginated, the records folded so far, including earlier pages.
+   */
   recordsRemaining: number;
-  /** `rollupValue === recomputedValue`. */
+  /** `rollupValue === recomputedValue`; final only once `isDone` is `true` when paginated. */
   consistent: boolean;
+  /** Paginated calls only: `true` on the page that folded the last record. */
+  isDone?: boolean;
+  /** Paginated calls only: pass back as `paginationOpts.cursor` to fold the next page. */
+  continueCursor?: string;
 }
