@@ -28,6 +28,9 @@ All notable changes to this project are documented here. The format is based on
   of a full read, double-counting records and reporting a false `consistent: false`.
 - `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0 stable
   releases.
+- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
+  red on an invalid private-pattern secret line.
 
 ## [0.2.0] - 2026-11-28
 
