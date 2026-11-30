@@ -4,13 +4,14 @@ All notable changes to this project are documented here. The format is based on
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-11-30
 
 ### Added
 
 - `verify` takes optional `paginationOpts` and `previous` to fold a period with more than 32,000
   records page by page; a paged call also returns `isDone` and `continueCursor`. Pages are separate
-  transactions, so verify a closed period for a stable result.
+  transactions, so verify a closed period for a stable result. `previous` is ignored without
+  `paginationOpts`.
 - New `listUsagePage` and `listSubjectUsagePage` queries return one page at a time, so a subject
   with more than 32,000 rollups can be listed.
 - `listSubjectUsage` takes `{ period }` to read one period through a new index (the README
@@ -21,16 +22,17 @@ All notable changes to this project are documented here. The format is based on
 - A retried `record`, `recordWithLimit` or `adjust` whose `idempotencyKey` was already seen returns
   `duplicate` after `closePeriod` instead of throwing `PERIOD_CLOSED`; a new event into a closed
   period still throws `PERIOD_CLOSED`.
-
-### Fixed
-
-- `verify` ignores `previous` when `paginationOpts` is not passed; it used to add `previous` on top
-  of a full read, double-counting records and reporting a false `consistent: false`.
-- `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0 stable
-  releases.
-- Privacy check: same result on macOS as on Linux (unsupported pattern forms are
-  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails
-  red on an invalid private-pattern secret line.
+- Upgrade note: this release adds the index `by_scope_subject_period` to the component's `rollups`
+  table. With convex CLI 1.47 or later and 100,000 or more rollups, `npx convex deploy` asks for
+  confirmation before it creates the index, and in CI (no interactive terminal) it exits with an
+  error unless you pass `--skip-large-indexes-check`. On any CLI version the deploy waits until the
+  new index has finished backfilling. Rolling back to 0.2.0 drops the index and keeps every row;
+  with 100,000 or more rollups that deploy asks to confirm the index deletion and fails in CI unless
+  you pass `--allow-deleting-large-indexes` (any supported CLI) or `--skip-large-indexes-check` (1.47+).
+- Internal: `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0
+  stable releases. Privacy check: same result on macOS as on Linux (unsupported pattern forms are
+  refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid
+  private-pattern secret line. No effect on the published code.
 
 ## [0.2.0] - 2026-11-28
 
