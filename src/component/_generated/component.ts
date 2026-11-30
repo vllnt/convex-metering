@@ -163,7 +163,7 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       listSubjectUsage: FunctionReference<
         "query",
         "internal",
-        { scope: string; subjectRef: string },
+        { period?: string; scope: string; subjectRef: string },
         Array<{
           closed: boolean;
           count: number;
@@ -171,6 +171,36 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
           period: string;
           value: number;
         }>,
+        Name
+      >;
+      listSubjectUsagePage: FunctionReference<
+        "query",
+        "internal",
+        {
+          paginationOpts: {
+            cursor: string | null;
+            endCursor?: string | null;
+            id?: number;
+            maximumBytesRead?: number;
+            maximumRowsRead?: number;
+            numItems: number;
+          };
+          scope: string;
+          subjectRef: string;
+        },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          page: Array<{
+            closed: boolean;
+            count: number;
+            meter: string;
+            period: string;
+            value: number;
+          }>;
+          pageStatus?: "SplitRecommended" | "SplitRequired" | null;
+          splitCursor?: string | null;
+        },
         Name
       >;
       listUsage: FunctionReference<
@@ -185,6 +215,36 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
         }>,
         Name
       >;
+      listUsagePage: FunctionReference<
+        "query",
+        "internal",
+        {
+          meter: string;
+          paginationOpts: {
+            cursor: string | null;
+            endCursor?: string | null;
+            id?: number;
+            maximumBytesRead?: number;
+            maximumRowsRead?: number;
+            numItems: number;
+          };
+          scope: string;
+          subjectRef: string;
+        },
+        {
+          continueCursor: string;
+          isDone: boolean;
+          page: Array<{
+            closed: boolean;
+            count: number;
+            period: string;
+            value: number;
+          }>;
+          pageStatus?: "SplitRecommended" | "SplitRequired" | null;
+          splitCursor?: string | null;
+        },
+        Name
+      >;
       usage: FunctionReference<
         "query",
         "internal",
@@ -195,9 +255,25 @@ export type ComponentApi<Name extends string | undefined = string | undefined> =
       verify: FunctionReference<
         "query",
         "internal",
-        { meter: string; period: string; scope: string; subjectRef: string },
+        {
+          meter: string;
+          paginationOpts?: {
+            cursor: string | null;
+            endCursor?: string | null;
+            id?: number;
+            maximumBytesRead?: number;
+            maximumRowsRead?: number;
+            numItems: number;
+          };
+          period: string;
+          previous?: { recomputedValue: number; recordsRemaining: number };
+          scope: string;
+          subjectRef: string;
+        },
         {
           consistent: boolean;
+          continueCursor?: string;
+          isDone?: boolean;
           recomputedValue: number;
           recordsRemaining: number;
           rollupCount: number;

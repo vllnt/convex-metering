@@ -85,7 +85,8 @@ export const subjectUsageEntry = v.object({
  * Result of `verify` — reconciliation of the materialized rollup against the
  * surviving raw records. `consistent` is `rollupValue === recomputedValue`; it is
  * complete only when the full record history survives (`recordsRemaining > 0`
- * alone does not rule out partial pruning).
+ * alone does not rule out partial pruning). A paginated call (`paginationOpts`)
+ * also returns `isDone` and `continueCursor`.
  */
 export const verifyResult = v.object({
   rollupValue: v.number(),
@@ -93,4 +94,6 @@ export const verifyResult = v.object({
   recomputedValue: v.number(),
   recordsRemaining: v.number(),
   consistent: v.boolean(),
+  isDone: v.optional(v.boolean()),
+  continueCursor: v.optional(v.string()),
 });

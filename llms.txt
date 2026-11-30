@@ -8,7 +8,8 @@ dependency `convex@^1.45.0`; optional peer `react >=18` for the `./react` hooks;
 `app.use(metering)` from `@vllnt/convex-metering/convex.config` and call it through
 `new Metering(components.metering)` from host mutations and queries. Mutations: `defineMeter`,
 `record`, `recordWithLimit`, `adjust`, `closePeriod`, `reset`, `eraseSubject`, `pruneRecords`,
-`pruneSeen`. Queries: `getMeter`, `listMeters`, `usage`, `listUsage`, `listSubjectUsage`, `verify`.
+`pruneSeen`. Queries: `getMeter`, `listMeters`, `usage`, `listUsage`, `listUsagePage`,
+`listSubjectUsage`, `listSubjectUsagePage`, `verify`.
 A meter has an aggregation (`sum` adds, `max` keeps the peak, `last` keeps the latest), locked once
 it has a rollup (`AGGREGATION_LOCKED`). Each `(meter, subjectRef, period)` has one rollup
 `{ value, count, closed }`; `period` is an opaque host string (no date parsing). `idempotencyKey`
@@ -16,14 +17,17 @@ works on `sum` meters only, is scoped to `(scope, meter)` (not subject or period
 table that survives `reset`, `eraseSubject` and `pruneRecords`, and is removed only by `pruneSeen`.
 `recordWithLimit` records only when the projected rollup is `<= limit`, else returns
 `limit_exceeded`. `adjust` posts a signed delta to a `sum` meter, never below zero.
-`closePeriod` makes later writes to that period throw `PERIOD_CLOSED` (checked before the duplicate
-check). `verify` re-folds the surviving records and compares values only. Client defaults:
+`closePeriod` makes later writes to that period throw `PERIOD_CLOSED` (checked after the duplicate
+check, so a retried seen key returns `duplicate`). `verify` re-folds the surviving records and
+compares values only. Client defaults:
 `defaultScope: "global"`, `defaultPeriod: "all"`; meter defaults `aggregation: "sum"`, `unit: ""`.
 Cleanup batches default to 200, integer 1..500 (`INVALID_BATCH`); they return the first pass's count
-and reschedule while full. `pruneRecords` and `pruneSeen` span every scope. List queries and
-`verify` are not paginated; `listUsage` is sorted by period, `listMeters` and `listSubjectUsage`
-return creation order. Errors are `ConvexError` with `data.code`. `defineMeter`, `record`,
-`recordWithLimit` and `adjust` reject an empty string argument or one longer than 256 UTF-16 code
+and reschedule while full. `pruneRecords` and `pruneSeen` span every scope. `listMeters`,
+`listUsage`, `listSubjectUsage` and `verify` read every row in one call (Convex read limits); use
+`listUsagePage`, `listSubjectUsagePage`, `listSubjectUsage` with `{ period }`, or `verify` with
+`paginationOpts` and `previous` past that; `listUsage` is sorted by period, `listMeters` and
+`listSubjectUsage` return creation order. Errors are `ConvexError` with `data.code`. `defineMeter`,
+`record`, `recordWithLimit` and `adjust` reject an empty string argument or one longer than 256 UTF-16 code
 units (`INVALID_ARGUMENT`); queries and `closePeriod`, `reset`, `eraseSubject`, `pruneRecords`,
 `pruneSeen` are not capped, so older longer rows stay readable and erasable, but recording,
 adjusting or redefining (`defineMeter`) them throws. The host owns auth,

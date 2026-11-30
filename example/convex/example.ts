@@ -1,3 +1,4 @@
+import { paginationOptsValidator, paginationResultValidator } from "convex/server";
 import { v } from "convex/values";
 import { components } from "./_generated/api";
 import { mutation, query } from "./_generated/server";
@@ -43,24 +44,29 @@ const usageProjection = v.union(
   v.null(),
   v.object({ value: v.number(), count: v.number(), closed: v.boolean() }),
 );
-const usageEntries = v.array(
-  v.object({ period: v.string(), value: v.number(), count: v.number(), closed: v.boolean() }),
-);
-const subjectUsageEntries = v.array(
-  v.object({
-    meter: v.string(),
-    period: v.string(),
-    value: v.number(),
-    count: v.number(),
-    closed: v.boolean(),
-  }),
-);
+const usageEntry = v.object({
+  period: v.string(),
+  value: v.number(),
+  count: v.number(),
+  closed: v.boolean(),
+});
+const usageEntries = v.array(usageEntry);
+const subjectUsageEntry = v.object({
+  meter: v.string(),
+  period: v.string(),
+  value: v.number(),
+  count: v.number(),
+  closed: v.boolean(),
+});
+const subjectUsageEntries = v.array(subjectUsageEntry);
 const verifyResult = v.object({
   rollupValue: v.number(),
   rollupCount: v.number(),
   recomputedValue: v.number(),
   recordsRemaining: v.number(),
   consistent: v.boolean(),
+  isDone: v.optional(v.boolean()),
+  continueCursor: v.optional(v.string()),
 });
 
 /** Full-options defineMeter — exercises explicit aggregation/unit/scope. */
@@ -235,10 +241,38 @@ export const listUsage = query({
   handler: (ctx, a) => metering.listUsage(ctx, a.meter, a.subjectRef, a.scope),
 });
 
+export const listUsagePage = query({
+  args: {
+    meter: v.string(),
+    subjectRef: v.string(),
+    paginationOpts: paginationOptsValidator,
+    scope: v.optional(v.string()),
+  },
+  returns: paginationResultValidator(usageEntry),
+  handler: (ctx, a) =>
+    metering.listUsagePage(ctx, a.meter, a.subjectRef, a.paginationOpts, a.scope),
+});
+
 export const listSubjectUsage = query({
-  args: { subjectRef: v.string(), scope: v.optional(v.string()) },
+  args: { subjectRef: v.string(), scope: v.optional(v.string()), period: v.optional(v.string()) },
   returns: subjectUsageEntries,
-  handler: (ctx, a) => metering.listSubjectUsage(ctx, a.subjectRef, a.scope),
+  handler: (ctx, a) =>
+    metering.listSubjectUsage(
+      ctx,
+      a.subjectRef,
+      a.period === undefined ? a.scope : { scope: a.scope, period: a.period },
+    ),
+});
+
+export const listSubjectUsagePage = query({
+  args: {
+    subjectRef: v.string(),
+    paginationOpts: paginationOptsValidator,
+    scope: v.optional(v.string()),
+  },
+  returns: paginationResultValidator(subjectUsageEntry),
+  handler: (ctx, a) =>
+    metering.listSubjectUsagePage(ctx, a.subjectRef, a.paginationOpts, a.scope),
 });
 
 export const verify = query({
@@ -247,10 +281,17 @@ export const verify = query({
     subjectRef: v.string(),
     period: v.optional(v.string()),
     scope: v.optional(v.string()),
+    paginationOpts: v.optional(paginationOptsValidator),
+    previous: v.optional(verifyResult),
   },
   returns: verifyResult,
   handler: (ctx, a) =>
-    metering.verify(ctx, a.meter, a.subjectRef, { period: a.period, scope: a.scope }),
+    metering.verify(ctx, a.meter, a.subjectRef, {
+      period: a.period,
+      scope: a.scope,
+      paginationOpts: a.paginationOpts,
+      previous: a.previous,
+    }),
 });
 
 /** Scoped-client variants — exercise the `defaultScope` / `defaultPeriod` defaults. */

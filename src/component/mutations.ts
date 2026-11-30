@@ -251,10 +251,10 @@ export const record = mutation({
     }
     const now = Date.now();
     const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    guardOpen(rollup);
     if (await dedupe(ctx, args.scope, args.meter, args.idempotencyKey, now)) {
       return { recorded: false as const, reason: "duplicate" as const };
     }
+    guardOpen(rollup);
     const value =
       rollup === null
         ? args.quantity
@@ -331,10 +331,10 @@ export const recordWithLimit = mutation({
     }
     const now = Date.now();
     const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    guardOpen(rollup);
     if (await alreadySeen(ctx, args.scope, args.meter, args.idempotencyKey)) {
       return { recorded: false as const, reason: "duplicate" as const };
     }
+    guardOpen(rollup);
     const base = rollup?.value ?? 0;
     const projected = applyAggregation(meter.aggregation, base, args.quantity);
     if (projected > args.limit) {
@@ -423,10 +423,10 @@ export const adjust = mutation({
     }
     const now = Date.now();
     const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    guardOpen(rollup);
     if (await dedupe(ctx, args.scope, args.meter, args.idempotencyKey, now)) {
       return { recorded: false as const, reason: "duplicate" as const };
     }
+    guardOpen(rollup);
     const newValue = (rollup?.value ?? 0) + args.delta;
     guardFinite(newValue);
     if (newValue < 0) {
@@ -469,7 +469,8 @@ export const adjust = mutation({
 /**
  * Freeze a `(meter, subject, period)` so a late event can't silently restate the
  * invoiced number (`record`/`adjust`/`recordWithLimit` into it throw
- * `PERIOD_CLOSED`); `reset`/`eraseSubject` still delete it. Returns `false` when
+ * `PERIOD_CLOSED`, but a retry of an already-seen `idempotencyKey` still returns
+ * `duplicate`); `reset`/`eraseSubject` still delete it. Returns `false` when
  * no rollup exists, `true` once frozen.
  */
 export const closePeriod = mutation({

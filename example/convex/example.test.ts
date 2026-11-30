@@ -513,6 +513,90 @@ describe("metering — usage / listUsage / listMeters / verify reads", () => {
   });
 });
 
+describe("metering — paginated reads", () => {
+  test("verify folds a period page by page and is consistent once done", async () => {
+    const t = setup();
+    await t.mutation(api.example.defineMeter, { key: "api", aggregation: "sum" });
+    await t.mutation(api.example.defineMeter, { key: "peak", aggregation: "max" });
+    for (const quantity of [2, 3, 4, 5, 6]) {
+      await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity, period: "p" });
+      await t.mutation(api.example.record, { meter: "peak", subjectRef: "o", quantity, period: "p" });
+    }
+    for (const meter of ["api", "peak"]) {
+      const base = { meter, subjectRef: "o", period: "p" };
+      let result = await t.query(api.example.verify, {
+        ...base,
+        paginationOpts: { numItems: 2, cursor: null },
+      });
+      let pages = 1;
+      while (result.isDone !== true) {
+        result = await t.query(api.example.verify, {
+          ...base,
+          paginationOpts: { numItems: 2, cursor: result.continueCursor ?? null },
+          previous: result,
+        });
+        pages++;
+      }
+      expect(pages).toBe(3);
+      const whole = await t.query(api.example.verify, base);
+      expect(whole).not.toHaveProperty("isDone");
+      expect(result).toMatchObject({
+        rollupValue: whole.rollupValue,
+        recomputedValue: whole.recomputedValue,
+        recordsRemaining: 5,
+        consistent: true,
+      });
+    }
+  });
+
+  test("listUsagePage and listSubjectUsagePage page through every rollup", async () => {
+    const t = setup();
+    await t.mutation(api.example.defineMeter, { key: "api", aggregation: "sum" });
+    await t.mutation(api.example.defineMeter, { key: "gb", aggregation: "sum" });
+    for (const period of ["2026-05", "2026-06", "2026-07"]) {
+      await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity: 1, period });
+      await t.mutation(api.example.record, { meter: "gb", subjectRef: "o", quantity: 2, period });
+    }
+    const first = await t.query(api.example.listUsagePage, {
+      meter: "api",
+      subjectRef: "o",
+      paginationOpts: { numItems: 2, cursor: null },
+    });
+    expect(first.page.map((row) => row.period)).toEqual(["2026-05", "2026-06"]);
+    expect(first.isDone).toBe(false);
+    const second = await t.query(api.example.listUsagePage, {
+      meter: "api",
+      subjectRef: "o",
+      paginationOpts: { numItems: 2, cursor: first.continueCursor },
+    });
+    expect(second.page).toEqual([{ period: "2026-07", value: 1, count: 1, closed: false }]);
+    expect(second.isDone).toBe(true);
+    const all = await t.query(api.example.listSubjectUsage, { subjectRef: "o" });
+    const paged = await t.query(api.example.listSubjectUsagePage, {
+      subjectRef: "o",
+      paginationOpts: { numItems: 10, cursor: null },
+    });
+    expect(paged.page).toEqual(all);
+    expect(paged.isDone).toBe(true);
+  });
+
+  test("listSubjectUsage with a period returns only that period's rollups", async () => {
+    const t = setup();
+    await t.mutation(api.example.defineMeter, { key: "api", aggregation: "sum" });
+    await t.mutation(api.example.defineMeter, { key: "gb", aggregation: "sum" });
+    await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity: 1, period: "2026-05" });
+    await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity: 2, period: "2026-06" });
+    await t.mutation(api.example.record, { meter: "gb", subjectRef: "o", quantity: 9, period: "2026-06" });
+    await t.mutation(api.example.record, { meter: "gb", subjectRef: "x", quantity: 4, period: "2026-06" });
+    const rows = await t.query(api.example.listSubjectUsage, { subjectRef: "o", period: "2026-06" });
+    expect(rows.map(({ meter, value }) => ({ meter, value }))).toEqual([
+      { meter: "api", value: 2 },
+      { meter: "gb", value: 9 },
+    ]);
+    expect(await t.query(api.example.listSubjectUsage, { subjectRef: "o", period: "2026-01" })).toEqual([]);
+  });
+});
+
 describe("metering — reset (batched)", () => {
   test("reset clears a period's records + rollup in self-rescheduling batches", async () => {
     const t = setup();
@@ -877,19 +961,30 @@ describe("metering — documented limits and orderings", () => {
     expect(await t.query(api.example.usage, { meter: "api", subjectRef: "o", period: "p" })).toBeNull();
   });
 
-  test("PERIOD_CLOSED is checked before the duplicate check", async () => {
+  test("a retried key after closePeriod returns duplicate; a new key throws PERIOD_CLOSED", async () => {
     const t = setup();
     await t.mutation(api.example.defineMeter, { key: "api" });
     const keyed = { meter: "api", subjectRef: "o", quantity: 1, period: "p", idempotencyKey: "k" };
+    const duplicate = { recorded: false, reason: "duplicate" };
     await t.mutation(api.example.record, keyed);
     await t.mutation(api.example.closePeriod, { meter: "api", subjectRef: "o", period: "p" });
-    await expect(t.mutation(api.example.record, keyed)).rejects.toThrow(/PERIOD_CLOSED/);
-    await expect(t.mutation(api.example.recordWithLimit, { ...keyed, limit: 100 })).rejects.toThrow(
+    expect(await t.mutation(api.example.record, keyed)).toEqual(duplicate);
+    expect(await t.mutation(api.example.recordWithLimit, { ...keyed, limit: 100 })).toEqual(duplicate);
+    expect(
+      await t.mutation(api.example.adjust, { meter: "api", subjectRef: "o", delta: 1, period: "p", idempotencyKey: "k" }),
+    ).toEqual(duplicate);
+    const fresh = { ...keyed, idempotencyKey: "k2" };
+    await expect(t.mutation(api.example.record, fresh)).rejects.toThrow(/PERIOD_CLOSED/);
+    await expect(t.mutation(api.example.recordWithLimit, { ...fresh, limit: 100 })).rejects.toThrow(
       /PERIOD_CLOSED/,
     );
     await expect(
-      t.mutation(api.example.adjust, { meter: "api", subjectRef: "o", delta: 1, period: "p", idempotencyKey: "k" }),
+      t.mutation(api.example.adjust, { meter: "api", subjectRef: "o", delta: 1, period: "p", idempotencyKey: "k2" }),
     ).rejects.toThrow(/PERIOD_CLOSED/);
+    expect(await t.query(api.example.usage, { meter: "api", subjectRef: "o", period: "p" })).toMatchObject({
+      value: 1,
+      count: 1,
+    });
   });
 
   test("limit_exceeded stores no key, so a retry under a higher limit records", async () => {

@@ -70,5 +70,6 @@ export default defineSchema({
       "subjectRef",
       "period",
     ])
-    .index("by_scope_subject", ["scope", "subjectRef"]),
+    .index("by_scope_subject", ["scope", "subjectRef"])
+    .index("by_scope_subject_period", ["scope", "subjectRef", "period"]),
 });
