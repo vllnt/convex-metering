@@ -192,6 +192,7 @@ export const listSubjectUsagePage = query({
  * `paginationOpts` it folds one page of records on top of `previous` (the prior
  * page's `recomputedValue` and `recordsRemaining`) and returns `isDone` and
  * `continueCursor`; `consistent` is final only on the page with `isDone: true`.
+ * `previous` is ignored without `paginationOpts`.
  * Pages are separate transactions, so writes or prunes between them can skew the
  * result; verify a closed period for a stable one.
  *
@@ -244,8 +245,10 @@ export const verify = query({
     const page =
       args.paginationOpts === undefined ? undefined : await records.paginate(args.paginationOpts);
     const rows = page === undefined ? await records.collect() : page.page;
-    let recomputed = args.previous?.recomputedValue ?? 0;
-    let folded = args.previous?.recordsRemaining ?? 0;
+    // `previous` only carries totals between pages; an unpaged call reads every record.
+    const previous = page === undefined ? undefined : args.previous;
+    let recomputed = previous?.recomputedValue ?? 0;
+    let folded = previous?.recordsRemaining ?? 0;
     for (const row of rows) {
       recomputed =
         folded === 0 ? row.quantity : applyAggregation(meter.aggregation, recomputed, row.quantity);

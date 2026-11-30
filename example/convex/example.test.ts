@@ -549,6 +549,17 @@ describe("metering — paginated reads", () => {
     }
   });
 
+  test("verify ignores previous when paginationOpts is not passed", async () => {
+    const t = setup();
+    await t.mutation(api.example.defineMeter, { key: "api", aggregation: "sum" });
+    await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity: 2, period: "p" });
+    await t.mutation(api.example.record, { meter: "api", subjectRef: "o", quantity: 3, period: "p" });
+    const base = { meter: "api", subjectRef: "o", period: "p" };
+    const whole = await t.query(api.example.verify, base);
+    expect(await t.query(api.example.verify, { ...base, previous: whole })).toEqual(whole);
+    expect(whole).toMatchObject({ recomputedValue: 5, recordsRemaining: 2, consistent: true });
+  });
+
   test("listUsagePage and listSubjectUsagePage page through every rollup", async () => {
     const t = setup();
     await t.mutation(api.example.defineMeter, { key: "api", aggregation: "sum" });

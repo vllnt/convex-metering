@@ -24,6 +24,8 @@ All notable changes to this project are documented here. The format is based on
 
 ### Fixed
 
+- `verify` ignores `previous` when `paginationOpts` is not passed; it used to add `previous` on top
+  of a full read, double-counting records and reporting a false `consistent: false`.
 - `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0 stable
   releases.
 
