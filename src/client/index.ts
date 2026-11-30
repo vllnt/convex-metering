@@ -510,7 +510,7 @@ export class Metering {
    * Reads every record of the period in one call. For a period with more records
    * than one query may read, pass `paginationOpts` and the previous page's result
    * as `previous`; repeat with `continueCursor` until `isDone`, then read
-   * `consistent`. Each page is its own transaction, so writes or prunes between
+   * `consistent`. `previous` is ignored without `paginationOpts`. Each page is its own transaction, so writes or prunes between
    * pages can skew the result; verify a closed period for a stable one.
    */
   verify(

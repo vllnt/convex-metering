@@ -305,8 +305,9 @@ fails past Convex read limits (32,000 documents). For a larger period, pass
 previous call's result as `previous`; each call folds one page on top of it and
 also returns `isDone` and `continueCursor`. `recomputedValue` and
 `recordsRemaining` are running totals, and `consistent` is final only on the
-call that returns `isDone: true`. Each call is its own query, so call it from an
-action or from the client, not in a loop inside one query.
+call that returns `isDone: true`. `previous` is ignored without
+`paginationOpts`. Each call is its own query, so call it from an action or from
+the client, not in a loop inside one query.
 
 A paged `verify` is not one snapshot: each page is read in its own transaction,
 so a record written, adjusted or pruned between pages can make `consistent`
