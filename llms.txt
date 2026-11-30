@@ -25,10 +25,11 @@ Cleanup batches default to 200, integer 1..500 (`INVALID_BATCH`); they return th
 and reschedule while full. `pruneRecords` and `pruneSeen` span every scope. `listMeters`,
 `listUsage`, `listSubjectUsage` and `verify` read every row in one call (Convex read limits); use
 `listUsagePage`, `listSubjectUsagePage`, `listSubjectUsage` with `{ period }`, or `verify` with
-`paginationOpts` and `previous` past that; `listUsage` is sorted by period, `listMeters` and
-`listSubjectUsage` return creation order. Errors are `ConvexError` with `data.code`. `defineMeter`,
-`record`, `recordWithLimit` and `adjust` reject an empty string argument or one longer than 256 UTF-16 code
-units (`INVALID_ARGUMENT`); queries and `closePeriod`, `reset`, `eraseSubject`, `pruneRecords`,
+`paginationOpts` and `previous` past that (a paged `verify` is not one snapshot: verify a closed
+period); `listUsage` is sorted by period, `listMeters` and `listSubjectUsage` return creation
+order. Errors are `ConvexError` with `data.code`. `defineMeter`, `record`, `recordWithLimit` and
+`adjust` reject an empty string argument or one longer than 256 UTF-16 code units
+(`INVALID_ARGUMENT`); queries and `closePeriod`, `reset`, `eraseSubject`, `pruneRecords`,
 `pruneSeen` are not capped, so older longer rows stay readable and erasable, but recording,
 adjusting or redefining (`defineMeter`) them throws. The host owns auth,
 `subjectRef`, `period`, pricing and retention; scopes are not authorization.

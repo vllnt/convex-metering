@@ -308,6 +308,13 @@ also returns `isDone` and `continueCursor`. `recomputedValue` and
 call that returns `isDone: true`. Each call is its own query, so call it from an
 action or from the client, not in a loop inside one query.
 
+A paged `verify` is not one snapshot: each page is read in its own transaction,
+so a record written, adjusted or pruned between pages can make `consistent`
+wrong in either direction. For a stable result, page through a closed period
+(`closePeriod` stops new writes) and do not prune it while you verify. On an
+open period, treat `consistent: false` as a reason to re-run, not as proof of
+drift.
+
 **Throws** `METER_NOT_FOUND`.
 
 ## Types

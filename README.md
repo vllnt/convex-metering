@@ -404,7 +404,9 @@ the limit returns `{ recorded: false, reason: "limit_exceeded", value, limit }`.
   per call). For a subject or period that can grow past that, use
   `listUsagePage`, `listSubjectUsagePage`, `listSubjectUsage` with
   `{ period }`, or `verify` with `paginationOpts` (pass each page's result
-  back as `previous`; `consistent` is final once `isDone` is `true`).
+  back as `previous`; `consistent` is final once `isDone` is `true`). A paged
+  `verify` reads each page in its own transaction, so writes or prunes between
+  pages can skew it: verify a closed period for a stable result.
 - `listUsage` is sorted by `period` string. `listMeters` returns meters in the
   order they were first defined, and `listSubjectUsage` returns rollups in the
   order they were created (not by meter or period); sort in the host if you

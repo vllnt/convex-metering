@@ -192,6 +192,8 @@ export const listSubjectUsagePage = query({
  * `paginationOpts` it folds one page of records on top of `previous` (the prior
  * page's `recomputedValue` and `recordsRemaining`) and returns `isDone` and
  * `continueCursor`; `consistent` is final only on the page with `isDone: true`.
+ * Pages are separate transactions, so writes or prunes between them can skew the
+ * result; verify a closed period for a stable one.
  *
  * @throws `ConvexError({ code: "METER_NOT_FOUND" })`.
  */
