@@ -1,6 +1,6 @@
 {
   "name": "@vllnt/convex-metering",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Usage metering as a Convex component: idempotent usage events rolled up per billing period, with atomic limits, period close and signed corrections.",
   "license": "MIT",
   "type": "module",
