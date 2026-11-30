@@ -26,7 +26,9 @@ All notable changes to this project are documented here. The format is based on
   table. With convex CLI 1.47 or later and 100,000 or more rollups, `npx convex deploy` asks for
   confirmation before it creates the index, and in CI (no interactive terminal) it exits with an
   error unless you pass `--skip-large-indexes-check`. On any CLI version the deploy waits until the
-  new index has finished backfilling. Rolling back to 0.2.0 drops the index and keeps every row.
+  new index has finished backfilling. Rolling back to 0.2.0 drops the index and keeps every row;
+  with 100,000 or more rollups that deploy asks to confirm the index deletion and fails in CI unless
+  you pass `--allow-deleting-large-indexes` (any supported CLI) or `--skip-large-indexes-check` (1.47+).
 - Internal: `ROADMAP.md` marks the shipped `./react` hooks as done and records the 0.1.0 and 0.2.0
   stable releases. Privacy check: same result on macOS as on Linux (unsupported pattern forms are
   refused instead of silently missing); scripts run on macOS bash 3.2; CI fails red on an invalid
