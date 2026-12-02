@@ -434,8 +434,9 @@ the limit returns `{ recorded: false, reason: "limit_exceeded", value, limit }`.
 - Only `defineMeter`, `record`, `recordWithLimit` and `adjust` reject empty
   strings. The other functions treat `""` as an ordinary lookup value:
   `closePeriod`, `reset`, `eraseSubject`, `getMeter`, `listMeters`, `usage`,
-  `listUsage` and `listSubjectUsage` match only rows stored with that empty
-  string (0.2.0 never writes them; 0.1.0 accepted them), and `verify` throws
+  `listUsage`, `listUsagePage`, `listSubjectUsage` and `listSubjectUsagePage`
+  match only rows stored with that empty string (0.2.0 and later never write
+  them; 0.1.0 accepted them), and `verify` throws
   `METER_NOT_FOUND` unless such a meter exists.
 - `reset` and `eraseSubject` also delete closed periods. `eraseSubject` works in
   one scope and does not touch `seen` keys.

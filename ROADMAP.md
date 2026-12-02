@@ -12,7 +12,7 @@ This component's own roadmap. Phases are immutable kebab-case **outcome slugs**;
 
 ## ship-metered-records — `done`
 
-Idempotent usage records + per-period rollups, shipped at 0.1.0 (canary).
+Idempotent usage records + per-period rollups, shipped in 0.1.0.
 
 - `ship-metered-records.1` — `done` — `defineMeter` with per-meter aggregation (`sum`/`max`/`last`) + display unit.
 - `ship-metered-records.2` — `done` — `record`: idempotent (`idempotencyKey` no-op), `INVALID_QUANTITY` / `METER_NOT_FOUND` validation, rollup folded on write.
@@ -24,7 +24,7 @@ Idempotent usage records + per-period rollups, shipped at 0.1.0 (canary).
 
 ## harden-billing-correctness — `done`
 
-Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped at 0.1.0 (canary),
+Implemented from the 2026-06-17 multi-perspective review (5 reviewers). Shipped in 0.1.0,
 100% coverage maintained.
 
 - `harden-billing-correctness.1` — `done` — **decoupled dedup**: idempotency keys live in a dedicated `seen` table (not `records`), so `pruneRecords` can no longer re-open a duplicate and double-count the billable rollup; `pruneSeen` retains keys on an independent cutoff.
