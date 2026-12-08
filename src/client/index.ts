@@ -5,6 +5,13 @@ import type {
   PaginationOptions,
   PaginationResult,
 } from "convex/server";
+
+import {
+  DEFAULT_PERIOD,
+  DEFAULT_PRUNE_BATCH,
+  DEFAULT_SCOPE,
+} from "../shared.js";
+
 import type {
   Aggregation,
   DefineMeterOptions,
@@ -18,16 +25,15 @@ import type {
   UsageEntry,
   VerifyResult,
 } from "./types.js";
-import { DEFAULT_PERIOD, DEFAULT_PRUNE_BATCH, DEFAULT_SCOPE } from "../shared.js";
 
 type RecordArgs = {
-  scope: string;
-  meter: string;
-  subjectRef: string;
-  quantity: number;
-  period: string;
-  idempotencyKey?: string;
   actorRef?: string;
+  idempotencyKey?: string;
+  meter: string;
+  period: string;
+  quantity: number;
+  scope: string;
+  subjectRef: string;
 };
 
 /**
@@ -35,63 +41,75 @@ type RecordArgs = {
  * `components.metering`. All values are concrete (no opaque host data), so the
  * client is fully typed end to end.
  */
+// eslint-disable-next-line @typescript-eslint/consistent-type-definitions -- published interface; switching to a type alias changes the .d.ts
 export interface MeteringComponent {
   mutations: {
-    defineMeter: FunctionReference<
-      "mutation",
-      "internal",
-      { scope: string; key: string; aggregation: Aggregation; unit: string },
-      { created: boolean }
-    >;
-    record: FunctionReference<"mutation", "internal", RecordArgs, RecordOutcome>;
-    recordWithLimit: FunctionReference<
-      "mutation",
-      "internal",
-      RecordArgs & { limit: number },
-      LimitOutcome
-    >;
     adjust: FunctionReference<
       "mutation",
       "internal",
       {
-        scope: string;
-        meter: string;
-        subjectRef: string;
-        delta: number;
-        period: string;
-        idempotencyKey?: string;
         actorRef?: string;
+        delta: number;
+        idempotencyKey?: string;
+        meter: string;
+        period: string;
+        scope: string;
+        subjectRef: string;
       },
       RecordOutcome
     >;
     closePeriod: FunctionReference<
       "mutation",
       "internal",
-      { scope: string; meter: string; subjectRef: string; period: string },
+      { meter: string; period: string; scope: string; subjectRef: string },
       boolean
     >;
-    reset: FunctionReference<
+    defineMeter: FunctionReference<
       "mutation",
       "internal",
-      { scope: string; meter: string; subjectRef: string; period: string; batch: number },
-      number
+      { aggregation: Aggregation; key: string; scope: string; unit: string },
+      { created: boolean }
     >;
     eraseSubject: FunctionReference<
       "mutation",
       "internal",
-      { scope: string; subjectRef: string; batch: number },
+      { batch: number; scope: string; subjectRef: string },
       number
     >;
     pruneRecords: FunctionReference<
       "mutation",
       "internal",
-      { before: number; batch: number },
+      { batch: number; before: number },
       number
     >;
     pruneSeen: FunctionReference<
       "mutation",
       "internal",
-      { before: number; batch: number },
+      { batch: number; before: number },
+      number
+    >;
+    record: FunctionReference<
+      "mutation",
+      "internal",
+      RecordArgs,
+      RecordOutcome
+    >;
+    recordWithLimit: FunctionReference<
+      "mutation",
+      "internal",
+      RecordArgs & { limit: number },
+      LimitOutcome
+    >;
+    reset: FunctionReference<
+      "mutation",
+      "internal",
+      {
+        batch: number;
+        meter: string;
+        period: string;
+        scope: string;
+        subjectRef: string;
+      },
       number
     >;
   };
@@ -99,7 +117,7 @@ export interface MeteringComponent {
     getMeter: FunctionReference<
       "query",
       "internal",
-      { scope: string; key: string },
+      { key: string; scope: string },
       MeterDefinition | null
     >;
     listMeters: FunctionReference<
@@ -108,66 +126,72 @@ export interface MeteringComponent {
       { scope: string },
       MeterDefinition[]
     >;
-    usage: FunctionReference<
-      "query",
-      "internal",
-      { scope: string; meter: string; subjectRef: string; period: string },
-      Usage | null
-    >;
-    listUsage: FunctionReference<
-      "query",
-      "internal",
-      { scope: string; meter: string; subjectRef: string },
-      UsageEntry[]
-    >;
-    listUsagePage: FunctionReference<
-      "query",
-      "internal",
-      { scope: string; meter: string; subjectRef: string; paginationOpts: PaginationOptions },
-      PaginationResult<UsageEntry>
-    >;
     listSubjectUsage: FunctionReference<
       "query",
       "internal",
-      { scope: string; subjectRef: string; period?: string },
+      { period?: string; scope: string; subjectRef: string },
       SubjectUsageEntry[]
     >;
     listSubjectUsagePage: FunctionReference<
       "query",
       "internal",
-      { scope: string; subjectRef: string; paginationOpts: PaginationOptions },
+      { paginationOpts: PaginationOptions; scope: string; subjectRef: string },
       PaginationResult<SubjectUsageEntry>
+    >;
+    listUsage: FunctionReference<
+      "query",
+      "internal",
+      { meter: string; scope: string; subjectRef: string },
+      UsageEntry[]
+    >;
+    listUsagePage: FunctionReference<
+      "query",
+      "internal",
+      {
+        meter: string;
+        paginationOpts: PaginationOptions;
+        scope: string;
+        subjectRef: string;
+      },
+      PaginationResult<UsageEntry>
+    >;
+    usage: FunctionReference<
+      "query",
+      "internal",
+      { meter: string; period: string; scope: string; subjectRef: string },
+      null | Usage
     >;
     verify: FunctionReference<
       "query",
       "internal",
       {
-        scope: string;
         meter: string;
-        subjectRef: string;
-        period: string;
         paginationOpts?: PaginationOptions;
+        period: string;
         previous?: { recomputedValue: number; recordsRemaining: number };
+        scope: string;
+        subjectRef: string;
       },
       VerifyResult
     >;
   };
 }
 
-interface RunQueryCtx {
-  runQuery<Q extends FunctionReference<"query", "internal">>(
-    reference: Q,
-    args: FunctionArgs<Q>,
-  ): Promise<FunctionReturnType<Q>>;
-}
+type RunQueryCtx = {
+  runQuery<TQuery extends FunctionReference<"query", "internal">>(
+    reference: TQuery,
+    args: FunctionArgs<TQuery>,
+  ): Promise<FunctionReturnType<TQuery>>;
+};
 
-interface RunMutationCtx {
-  runMutation<M extends FunctionReference<"mutation", "internal">>(
-    reference: M,
-    args: FunctionArgs<M>,
-  ): Promise<FunctionReturnType<M>>;
-}
+type RunMutationCtx = {
+  runMutation<TMutation extends FunctionReference<"mutation", "internal">>(
+    reference: TMutation,
+    args: FunctionArgs<TMutation>,
+  ): Promise<FunctionReturnType<TMutation>>;
+};
 
+// eslint-disable-next-line write-good-comments/write-good-comments -- TSDoc text that ships in the published .d.ts; kept unchanged in this no-API-change release
 /**
  * Consumer-facing client for metered usage. The host owns meaning and auth; it
  * defines meters, records opaque `subjectRef` usage into host-supplied `period`
@@ -228,12 +252,13 @@ export class Metering {
   defineMeter(
     ctx: RunMutationCtx,
     key: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: DefineMeterOptions = {},
   ): Promise<{ created: boolean }> {
     return ctx.runMutation(this.component.mutations.defineMeter, {
-      scope: this.scopeOf(opts.scope),
-      key,
       aggregation: opts.aggregation ?? "sum",
+      key,
+      scope: this.scopeOf(opts.scope),
       unit: opts.unit ?? "",
     });
   }
@@ -245,20 +270,24 @@ export class Metering {
    * empty string argument or one longer than 256 UTF-16 code units (`meter`,
    * `subjectRef` and every string option).
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   record(
     ctx: RunMutationCtx,
     meter: string,
     subjectRef: string,
     quantity: number,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: RecordOptions = {},
   ): Promise<RecordOutcome> {
     return ctx.runMutation(this.component.mutations.record, {
-      scope: this.scopeOf(opts.scope),
       meter,
-      subjectRef,
-      quantity,
       period: this.periodOf(opts.period),
-      ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
+      quantity,
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
+      ...(opts.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: opts.idempotencyKey }),
       ...(opts.actorRef === undefined ? {} : { actorRef: opts.actorRef }),
     });
   }
@@ -269,22 +298,26 @@ export class Metering {
    * `{ recorded: false, reason: "limit_exceeded", value, limit }`. String arguments
    * follow the same 256 UTF-16 code unit cap as `record` (`INVALID_ARGUMENT`).
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   recordWithLimit(
     ctx: RunMutationCtx,
     meter: string,
     subjectRef: string,
     quantity: number,
     limit: number,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: RecordOptions = {},
   ): Promise<LimitOutcome> {
     return ctx.runMutation(this.component.mutations.recordWithLimit, {
-      scope: this.scopeOf(opts.scope),
-      meter,
-      subjectRef,
-      quantity,
       limit,
+      meter,
       period: this.periodOf(opts.period),
-      ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
+      quantity,
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
+      ...(opts.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: opts.idempotencyKey }),
       ...(opts.actorRef === undefined ? {} : { actorRef: opts.actorRef }),
     });
   }
@@ -296,25 +329,29 @@ export class Metering {
    * String arguments follow the same 256 UTF-16 code unit cap as `record`
    * (`INVALID_ARGUMENT`).
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   adjust(
     ctx: RunMutationCtx,
     meter: string,
     subjectRef: string,
     delta: number,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: {
-      period?: string | undefined;
-      idempotencyKey?: string | undefined;
       actorRef?: string | undefined;
+      idempotencyKey?: string | undefined;
+      period?: string | undefined;
       scope?: string | undefined;
     } = {},
   ): Promise<RecordOutcome> {
     return ctx.runMutation(this.component.mutations.adjust, {
-      scope: this.scopeOf(opts.scope),
-      meter,
-      subjectRef,
       delta,
+      meter,
       period: this.periodOf(opts.period),
-      ...(opts.idempotencyKey === undefined ? {} : { idempotencyKey: opts.idempotencyKey }),
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
+      ...(opts.idempotencyKey === undefined
+        ? {}
+        : { idempotencyKey: opts.idempotencyKey }),
       ...(opts.actorRef === undefined ? {} : { actorRef: opts.actorRef }),
     });
   }
@@ -324,17 +361,19 @@ export class Metering {
    * it throw `PERIOD_CLOSED`; `reset`/`eraseSubject` still delete it. Returns
    * `false` if no usage exists for it.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   closePeriod(
     ctx: RunMutationCtx,
     meter: string,
     subjectRef: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: { period?: string | undefined; scope?: string | undefined } = {},
   ): Promise<boolean> {
     return ctx.runMutation(this.component.mutations.closePeriod, {
-      scope: this.scopeOf(opts.scope),
       meter,
-      subjectRef,
       period: this.periodOf(opts.period),
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
     });
   }
 
@@ -343,18 +382,24 @@ export class Metering {
    * bounded self-rescheduling batches. Idempotency keys are kept, so a late replay
    * stays deduped. Returns the records removed this pass (0 once drained).
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   reset(
     ctx: RunMutationCtx,
     meter: string,
     subjectRef: string,
-    opts: { period?: string | undefined; scope?: string | undefined; batch?: number | undefined } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
+    opts: {
+      batch?: number | undefined;
+      period?: string | undefined;
+      scope?: string | undefined;
+    } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.reset, {
-      scope: this.scopeOf(opts.scope),
-      meter,
-      subjectRef,
-      period: this.periodOf(opts.period),
       batch: opts.batch ?? DEFAULT_PRUNE_BATCH,
+      meter,
+      period: this.periodOf(opts.period),
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
     });
   }
 
@@ -366,12 +411,13 @@ export class Metering {
   eraseSubject(
     ctx: RunMutationCtx,
     subjectRef: string,
-    opts: { scope?: string | undefined; batch?: number | undefined } = {},
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
+    opts: { batch?: number | undefined; scope?: string | undefined } = {},
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.eraseSubject, {
+      batch: opts.batch ?? DEFAULT_PRUNE_BATCH,
       scope: this.scopeOf(opts.scope),
       subjectRef,
-      batch: opts.batch ?? DEFAULT_PRUNE_BATCH,
     });
   }
 
@@ -386,8 +432,8 @@ export class Metering {
     batch?: number,
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.pruneRecords, {
-      before,
       batch: batch ?? DEFAULT_PRUNE_BATCH,
+      before,
     });
   }
 
@@ -401,8 +447,8 @@ export class Metering {
     batch?: number,
   ): Promise<number> {
     return ctx.runMutation(this.component.mutations.pruneSeen, {
-      before,
       batch: batch ?? DEFAULT_PRUNE_BATCH,
+      before,
     });
   }
 
@@ -413,8 +459,8 @@ export class Metering {
     scope?: string,
   ): Promise<MeterDefinition | null> {
     return ctx.runQuery(this.component.queries.getMeter, {
-      scope: this.scopeOf(scope),
       key,
+      scope: this.scopeOf(scope),
     });
   }
 
@@ -426,21 +472,24 @@ export class Metering {
   }
 
   /** A subject's rolled-up usage for one period, or `null` if none recorded. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   usage(
     ctx: RunQueryCtx,
     meter: string,
     subjectRef: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: { period?: string | undefined; scope?: string | undefined } = {},
-  ): Promise<Usage | null> {
+  ): Promise<null | Usage> {
     return ctx.runQuery(this.component.queries.usage, {
-      scope: this.scopeOf(opts.scope),
       meter,
-      subjectRef,
       period: this.periodOf(opts.period),
+      scope: this.scopeOf(opts.scope),
+      subjectRef,
     });
   }
 
   /** Every period's rolled-up usage for a subject on a meter. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   listUsage(
     ctx: RunQueryCtx,
     meter: string,
@@ -448,13 +497,14 @@ export class Metering {
     scope?: string,
   ): Promise<UsageEntry[]> {
     return ctx.runQuery(this.component.queries.listUsage, {
-      scope: this.scopeOf(scope),
       meter,
+      scope: this.scopeOf(scope),
       subjectRef,
     });
   }
 
   /** One page of {@link Metering.listUsage}, for a subject with more periods than one query may read. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   listUsagePage(
     ctx: RunQueryCtx,
     meter: string,
@@ -463,10 +513,10 @@ export class Metering {
     scope?: string,
   ): Promise<PaginationResult<UsageEntry>> {
     return ctx.runQuery(this.component.queries.listUsagePage, {
-      scope: this.scopeOf(scope),
       meter,
-      subjectRef,
       paginationOpts,
+      scope: this.scopeOf(scope),
+      subjectRef,
     });
   }
 
@@ -478,17 +528,21 @@ export class Metering {
   listSubjectUsage(
     ctx: RunQueryCtx,
     subjectRef: string,
-    scopeOrOpts?: string | { scope?: string | undefined; period?: string | undefined },
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
+    scopeOrOpts?:
+      string | { period?: string | undefined; scope?: string | undefined },
   ): Promise<SubjectUsageEntry[]> {
-    const opts = typeof scopeOrOpts === "object" ? scopeOrOpts : { scope: scopeOrOpts };
+    const options =
+      typeof scopeOrOpts === "object" ? scopeOrOpts : { scope: scopeOrOpts };
     return ctx.runQuery(this.component.queries.listSubjectUsage, {
-      scope: this.scopeOf(opts.scope),
+      scope: this.scopeOf(options.scope),
       subjectRef,
-      ...(opts.period === undefined ? {} : { period: opts.period }),
+      ...(options.period === undefined ? {} : { period: options.period }),
     });
   }
 
   /** One page of {@link Metering.listSubjectUsage}, for a subject with more rollups than one query may read. */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   listSubjectUsagePage(
     ctx: RunQueryCtx,
     subjectRef: string,
@@ -496,12 +550,13 @@ export class Metering {
     scope?: string,
   ): Promise<PaginationResult<SubjectUsageEntry>> {
     return ctx.runQuery(this.component.queries.listSubjectUsagePage, {
+      paginationOpts,
       scope: this.scopeOf(scope),
       subjectRef,
-      paginationOpts,
     });
   }
 
+  // eslint-disable-next-line write-good-comments/write-good-comments -- TSDoc text that ships in the published .d.ts; kept unchanged in this no-API-change release
   /**
    * Reconcile a `(meter, subject, period)` rollup against its surviving records.
    * `consistent` compares values only; it is complete only when the full record
@@ -513,23 +568,25 @@ export class Metering {
    * `consistent`. `previous` is ignored without `paginationOpts`. Each page is its own transaction, so writes or prunes between
    * pages can skew the result; verify a closed period for a stable one.
    */
+  // eslint-disable-next-line max-params -- published positional signature; an options object waits for the next major
   verify(
     ctx: RunQueryCtx,
     meter: string,
     subjectRef: string,
+    // eslint-disable-next-line unicorn/prevent-abbreviations -- published parameter name, shown in the .d.ts and named in README.md and docs/API.md
     opts: {
-      period?: string | undefined;
-      scope?: string | undefined;
       paginationOpts?: PaginationOptions | undefined;
-      previous?: VerifyResult | undefined;
+      period?: string | undefined;
+      previous?: undefined | VerifyResult;
+      scope?: string | undefined;
     } = {},
   ): Promise<VerifyResult> {
-    const { paginationOpts, previous } = opts;
+    const { paginationOpts, period, previous, scope } = opts;
     return ctx.runQuery(this.component.queries.verify, {
-      scope: this.scopeOf(opts.scope),
       meter,
+      period: this.periodOf(period),
+      scope: this.scopeOf(scope),
       subjectRef,
-      period: this.periodOf(opts.period),
       ...(paginationOpts === undefined ? {} : { paginationOpts }),
       ...(previous === undefined
         ? {}
@@ -543,16 +600,16 @@ export class Metering {
   }
 }
 
-export type {
-  Aggregation,
-  DefineMeterOptions,
-  LimitOutcome,
-  MeterDefinition,
-  MeteringOptions,
-  RecordOptions,
-  RecordOutcome,
-  SubjectUsageEntry,
-  Usage,
-  UsageEntry,
-  VerifyResult,
-};
+export {
+  type Aggregation,
+  type DefineMeterOptions,
+  type LimitOutcome,
+  type MeterDefinition,
+  type MeteringOptions,
+  type RecordOptions,
+  type RecordOutcome,
+  type SubjectUsageEntry,
+  type Usage,
+  type UsageEntry,
+  type VerifyResult,
+} from "./types.js";

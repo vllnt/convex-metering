@@ -68,7 +68,7 @@ paths are files inside the installed package.
 
 ## Examples (repository only, not bundled; `main` may be newer than the installed version)
 
-- [Example component wrapper](https://github.com/vllnt/convex-metering/blob/main/example/convex/example.ts): Host-side wrapper functions
+- [Example component wrapper](https://github.com/vllnt/convex-metering/blob/main/example/convex/mutations.ts): Host-side wrapper functions
 - [Example tests](https://github.com/vllnt/convex-metering/blob/main/example/convex/example.test.ts): Usage coverage with `convex-test`
 
 ## Ecosystem

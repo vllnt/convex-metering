@@ -6,8 +6,7 @@ import { defineComponent } from "convex/server";
  */
 const component = defineComponent("metering");
 
-// Nest official child components here, e.g.:
-// import aggregate from "@convex-dev/aggregate/convex.config";
-// component.use(aggregate);
+// Nest official child components here: import the child's `convex.config` default
+// export and pass it to `component.use(child)`.
 
 export default component;

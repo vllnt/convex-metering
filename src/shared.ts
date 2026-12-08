@@ -16,7 +16,7 @@ export const DEFAULT_PERIOD = "all";
 export const DEFAULT_PRUNE_BATCH = 200;
 
 /** How a meter rolls successive usage quantities into a single period value. */
-export type Aggregation = "sum" | "max" | "last";
+export type Aggregation = "last" | "max" | "sum";
 
 /**
  * Fold `quantity` into the running rollup `current` per the meter's aggregation:

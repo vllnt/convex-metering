@@ -9,6 +9,7 @@
 //       that has its own tables.
 // The consumer project is removed at the end, pass or fail.
 import { execFileSync } from "node:child_process";
+import console from "node:console";
 import {
   copyFileSync,
   mkdirSync,
@@ -23,12 +24,18 @@ import { dirname, join } from "node:path";
 import process from "node:process";
 
 const root = process.cwd();
+/** @type {{ name: string; packageManager: string; pnpm: { ignoredBuiltDependencies?: unknown; overrides?: unknown } }} */
 const { name, packageManager, pnpm } = JSON.parse(
   readFileSync("package.json", "utf8"),
 );
 
-/** Installed dev version of a package, as an install spec for the consumer. */
-const devSpec = (dependency) => {
+/**
+ * Installed dev version of a package, as an install spec for the consumer.
+ *
+ * @param {string} dependency
+ */
+const developmentSpec = (dependency) => {
+  /** @type {{ name: string; version: string }} */
   const installed = JSON.parse(
     readFileSync(
       join(root, "node_modules", dependency, "package.json"),
@@ -41,8 +48,17 @@ const devSpec = (dependency) => {
 };
 
 const consumer = mkdtempSync(join(tmpdir(), "metering-consumer-"));
+/**
+ * @param {string} command
+ * @param {string[]} arguments_
+ * @param {string} [cwd]
+ */
 const run = (command, arguments_, cwd = consumer) =>
   execFileSync(command, arguments_, { cwd, stdio: "inherit" });
+/**
+ * @param {string} path
+ * @param {string} text
+ */
 const write = (path, text) => {
   mkdirSync(dirname(join(consumer, path)), { recursive: true });
   writeFileSync(join(consumer, path), `${text.trim()}\n`);
@@ -56,8 +72,6 @@ try {
   write(
     "package.json",
     JSON.stringify({
-      private: true,
-      type: "module",
       // Same pnpm as this repo: without it Corepack picks its own default pnpm.
       packageManager,
       // Same overrides as this repo; pnpm reads them from package.json.
@@ -65,6 +79,8 @@ try {
         ignoredBuiltDependencies: pnpm.ignoredBuiltDependencies,
         overrides: pnpm.overrides,
       },
+      private: true,
+      type: "module",
     }),
   );
   // Same release-age gate as this repo; pnpm 10 reads it only from this file.
@@ -82,7 +98,7 @@ try {
       "typescript",
       "react",
       "@types/react",
-    ].map(devSpec),
+    ].map(developmentSpec),
   ]);
 
   // (a) Every runtime entry point loads in Node.
@@ -108,18 +124,18 @@ for (const entry of ["${name}/convex.config", "${name}/convex.config.js"]) {
     "tsconfig.json",
     JSON.stringify({
       compilerOptions: {
-        target: "ES2022",
+        exactOptionalPropertyTypes: true,
         lib: ["ES2022", "DOM"],
         module: "NodeNext",
         moduleResolution: "NodeNext",
-        strict: true,
-        exactOptionalPropertyTypes: true,
-        skipLibCheck: false,
         noEmit: true,
+        skipLibCheck: false,
+        strict: true,
+        target: "ES2022",
         types: ["vite/client"],
       },
-      include: ["**/*.ts"],
       exclude: ["node_modules"],
+      include: ["**/*.ts"],
     }),
   );
   write(
@@ -212,7 +228,7 @@ void [client, fromJs, config, configJs, useUsage, useUsageList, view, usage];
 `,
   );
   run("pnpm", ["exec", "tsc", "-p", "tsconfig.json"]);
-  console.log(
+  console.info(
     "OK    package test: tarball installs, entry points import and type-check",
   );
 } finally {

@@ -3,6 +3,7 @@ import { componentsGeneric, defineSchema, defineTable } from "convex/server";
 import { v } from "convex/values";
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
+
 import { Metering } from "./client/index.js";
 import type { ComponentApi } from "./component/_generated/component.js";
 import { register } from "./test.js";
@@ -48,9 +49,13 @@ test("register accepts a host app's convexTest instance and keeps its data model
     await metering.defineMeter(ctx, "api");
     await metering.record(ctx, "api", "org", 3, { period: "p" });
   });
-  expect(await t.run((ctx) => metering.usage(ctx, "api", "org", { period: "p" }))).toMatchObject({
-    value: 3,
+  expect(
+    await t.run((ctx) => metering.usage(ctx, "api", "org", { period: "p" })),
+  ).toMatchObject({
     count: 1,
+    value: 3,
   });
-  expect(await t.run((ctx) => other.usage(ctx, "api", "org", { period: "p" }))).toBeNull();
+  expect(
+    await t.run((ctx) => other.usage(ctx, "api", "org", { period: "p" })),
+  ).toBeNull();
 });

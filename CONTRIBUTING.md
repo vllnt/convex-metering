@@ -31,8 +31,9 @@ at least one adversarial test (invalid input, not-found, boundary).
 ## Code Style
 
 - Prettier + ESLint (run `pnpm lint` before submitting)
-- `@vllnt/eslint-config/convex` enforces: namespace separation, snake_case filenames, no bare
-  `v.any()`, require returns validators, no N+1 queries
+- `@vllnt/eslint-config/convex-node` (the full `convexNode` preset) enforces, among the base
+  rules: namespace separation, snake_case filenames, no bare `v.any()`, require returns
+  validators, no N+1 queries
 - No `any` — use `unknown` + type guards
 - Explicit return types on public APIs
 - Mutations in `mutations.ts`, queries in `queries.ts`, validators in `validators.ts`

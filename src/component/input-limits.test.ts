@@ -1,6 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest } from "convex-test";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
+
 import { api } from "./_generated/api.js";
 import schema from "./schema.js";
 
@@ -55,34 +56,28 @@ type UsageField = (typeof usageFields)[number];
 type UsageCall = (typeof usageCalls)[number];
 
 function defineArgs(field: (typeof meterFields)[number], value: string) {
-  return {
-    scope: "s",
-    key: "m",
+  const defaults = {
     aggregation: "sum" as const,
+    key: "m",
+    scope: "s",
     unit: "",
-    [field]: value,
   };
+  return { ...defaults, [field]: value };
 }
 
 /** Call a usage write with `field` set to `value`, defining the meter it names first. */
 async function callUsage(
   t: T,
   fn: UsageCall,
-  field: UsageField,
-  value: string,
+  { field, value }: { field: UsageField; value: string },
 ) {
-  const args = {
-    scope: "s",
-    meter: "m",
-    subjectRef: "o",
-    period: "p",
-    [field]: value,
-  };
+  const defaults = { meter: "m", period: "p", scope: "s", subjectRef: "o" };
+  const args = { ...defaults, [field]: value };
   if (value.length <= MAX) {
     await t.mutation(api.mutations.defineMeter, {
-      scope: args.scope,
-      key: args.meter,
       aggregation: "sum",
+      key: args.meter,
+      scope: args.scope,
       unit: "",
     });
   }
@@ -92,8 +87,8 @@ async function callUsage(
   if (fn === "recordWithLimit") {
     return t.mutation(api.mutations.recordWithLimit, {
       ...args,
-      quantity: 1,
       limit: 10,
+      quantity: 1,
     });
   }
   return t.mutation(api.mutations.adjust, { ...args, delta: 1 });
@@ -109,7 +104,9 @@ describe("string arguments are capped at 256 UTF-16 code units", () => {
       ).toEqual({
         created: true,
       });
-      const [meter] = (await snapshot(t)).meters;
+      const {
+        meters: [meter],
+      } = await snapshot(t);
       expect(meter?.[field]).toBe(atMax);
     },
   );
@@ -121,7 +118,15 @@ describe("string arguments are capped at 256 UTF-16 code units", () => {
       await expect(
         t.mutation(api.mutations.defineMeter, defineArgs(field, overMax)),
       ).rejects.toThrow(rejected(field));
-      expect((await snapshot(t)).meters).toEqual([]);
+      // With scope and key both too long, the scope error is the one reported.
+      await expect(
+        t.mutation(api.mutations.defineMeter, {
+          ...defineArgs("scope", overMax),
+          key: overMax,
+        }),
+      ).rejects.toThrow(rejected("scope"));
+      const { meters } = await snapshot(t);
+      expect(meters).toEqual([]);
     },
   );
 
@@ -131,11 +136,13 @@ describe("string arguments are capped at 256 UTF-16 code units", () => {
 
   test.each(cases)("%s accepts a 256-character %s", async (fn, field) => {
     const t = setup();
-    expect(await callUsage(t, fn, field, atMax)).toMatchObject({
-      recorded: true,
+    expect(await callUsage(t, fn, { field, value: atMax })).toMatchObject({
       count: 1,
+      recorded: true,
     });
-    const [row] = (await snapshot(t)).records;
+    const {
+      records: [row],
+    } = await snapshot(t);
     const stored = field === "meter" ? row?.meterKey : row?.[field];
     expect(stored).toBe(atMax);
   });
@@ -145,13 +152,13 @@ describe("string arguments are capped at 256 UTF-16 code units", () => {
     async (fn, field) => {
       const t = setup();
       await t.mutation(api.mutations.defineMeter, {
-        scope: "s",
-        key: "m",
         aggregation: "sum",
+        key: "m",
+        scope: "s",
         unit: "",
       });
       const before = await snapshot(t);
-      await expect(callUsage(t, fn, field, overMax)).rejects.toThrow(
+      await expect(callUsage(t, fn, { field, value: overMax })).rejects.toThrow(
         rejected(field),
       );
       expect(await snapshot(t)).toEqual(before);
@@ -161,12 +168,12 @@ describe("string arguments are capped at 256 UTF-16 code units", () => {
   test("length counts UTF-16 code units: a 2-unit emoji counts as 2, a 2-byte character as 1", async () => {
     const t = setup();
     await t.mutation(api.mutations.defineMeter, {
-      scope: "s",
-      key: "m",
       aggregation: "sum",
+      key: "m",
+      scope: "s",
       unit: "",
     });
-    const base = { scope: "s", meter: "m", period: "p", quantity: 1 };
+    const base = { meter: "m", period: "p", quantity: 1, scope: "s" };
     const emoji = "\u{1F600}"; // 2 UTF-16 code units, 1 code point, 4 UTF-8 bytes
     const accented = "é"; // 1 UTF-16 code unit, 2 UTF-8 bytes
     expect(emoji.length).toBe(2);
@@ -210,72 +217,72 @@ describe("rows stored before the cap with longer values", () => {
   async function seedLegacy(t: T): Promise<void> {
     await t.run(async (ctx) => {
       await ctx.db.insert("meters", {
-        scope: long,
-        key: long,
         aggregation: "sum",
-        unit: long,
         createdAt: 0,
+        key: long,
+        scope: long,
+        unit: long,
       });
       for (const subjectRef of [long, other]) {
         await ctx.db.insert("records", {
-          scope: long,
-          meterKey: long,
-          subjectRef,
-          quantity: 5,
-          period: long,
-          idempotencyKey: `${subjectRef}-key`,
           actorRef: long,
+          idempotencyKey: `${subjectRef}-key`,
+          meterKey: long,
+          period: long,
+          quantity: 5,
           recordedAt: 0,
+          scope: long,
+          subjectRef,
         });
         await ctx.db.insert("seen", {
-          scope: long,
-          meterKey: long,
           idempotencyKey: `${subjectRef}-key`,
+          meterKey: long,
+          scope: long,
           seenAt: 0,
         });
         await ctx.db.insert("rollups", {
-          scope: long,
-          meterKey: long,
-          subjectRef,
-          period: long,
-          value: 5,
           count: 1,
+          meterKey: long,
+          period: long,
+          scope: long,
+          subjectRef,
           updatedAt: 0,
+          value: 5,
         });
       }
     });
   }
 
-  const target = { scope: long, meter: long, subjectRef: long, period: long };
+  const target = { meter: long, period: long, scope: long, subjectRef: long };
 
   test("queries still return them", async () => {
     const t = setup();
     await seedLegacy(t);
     expect(
-      await t.query(api.queries.getMeter, { scope: long, key: long }),
-    ).toMatchObject({ key: long, scope: long, unit: long, aggregation: "sum" });
+      await t.query(api.queries.getMeter, { key: long, scope: long }),
+    ).toMatchObject({ aggregation: "sum", key: long, scope: long, unit: long });
     expect(await t.query(api.queries.listMeters, { scope: long })).toHaveLength(
       1,
     );
     expect(await t.query(api.queries.usage, target)).toEqual({
-      value: 5,
-      count: 1,
       closed: false,
+      count: 1,
+      value: 5,
     });
     expect(
       await t.query(api.queries.listUsage, {
-        scope: long,
         meter: long,
+        scope: long,
         subjectRef: long,
       }),
-    ).toEqual([{ period: long, value: 5, count: 1, closed: false }]);
+    ).toEqual([{ closed: false, count: 1, period: long, value: 5 }]);
     expect(
       await t.query(api.queries.listSubjectUsage, {
         scope: long,
         subjectRef: long,
       }),
     ).toEqual([
-      { meter: long, period: long, value: 5, count: 1, closed: false },
+      { closed: false, count: 1, meter: long, period: long, value: 5 },
     ]);
     expect(await t.query(api.queries.verify, target)).toMatchObject({
       consistent: true,
@@ -293,8 +300,8 @@ describe("rows stored before the cap with longer values", () => {
     await expect(
       t.mutation(api.mutations.recordWithLimit, {
         ...target,
-        quantity: 1,
         limit: 100,
+        quantity: 1,
       }),
     ).rejects.toThrow(rejected());
     await expect(
@@ -302,9 +309,9 @@ describe("rows stored before the cap with longer values", () => {
     ).rejects.toThrow(rejected());
     await expect(
       t.mutation(api.mutations.defineMeter, {
-        scope: long,
-        key: long,
         aggregation: "sum",
+        key: long,
+        scope: long,
         unit: "",
       }),
     ).rejects.toThrow(rejected());
@@ -314,23 +321,23 @@ describe("rows stored before the cap with longer values", () => {
   test("a long legacy subject on a short meter rejects new usage; a shorter subject records", async () => {
     const t = setup();
     await t.mutation(api.mutations.defineMeter, {
-      scope: "s",
-      key: "m",
       aggregation: "sum",
+      key: "m",
+      scope: "s",
       unit: "",
     });
     await t.run(async (ctx) => {
       await ctx.db.insert("rollups", {
-        scope: "s",
-        meterKey: "m",
-        subjectRef: long,
-        period: "p",
-        value: 5,
         count: 1,
+        meterKey: "m",
+        period: "p",
+        scope: "s",
+        subjectRef: long,
         updatedAt: 0,
+        value: 5,
       });
     });
-    const base = { scope: "s", meter: "m", period: "p", quantity: 1 };
+    const base = { meter: "m", period: "p", quantity: 1, scope: "s" };
     await expect(
       t.mutation(api.mutations.record, { ...base, subjectRef: long }),
     ).rejects.toThrow(rejected("subjectRef"));
@@ -339,15 +346,15 @@ describe("rows stored before the cap with longer values", () => {
         ...base,
         subjectRef: long.slice(0, MAX),
       }),
-    ).toMatchObject({ recorded: true, value: 1, count: 1 });
+    ).toMatchObject({ count: 1, recorded: true, value: 1 });
     expect(
       await t.query(api.queries.usage, {
-        scope: "s",
         meter: "m",
-        subjectRef: long,
         period: "p",
+        scope: "s",
+        subjectRef: long,
       }),
-    ).toEqual({ value: 5, count: 1, closed: false });
+    ).toEqual({ closed: false, count: 1, value: 5 });
   });
 
   test("closePeriod, reset, eraseSubject, pruneRecords and pruneSeen still work on them", async () => {
@@ -366,9 +373,9 @@ describe("rows stored before the cap with longer values", () => {
 
     expect(
       await t.mutation(api.mutations.eraseSubject, {
+        batch: 10,
         scope: long,
         subjectRef: other,
-        batch: 10,
       }),
     ).toBe(2);
     expect(
@@ -380,20 +387,20 @@ describe("rows stored before the cap with longer values", () => {
 
     await t.run(async (ctx) => {
       await ctx.db.insert("records", {
-        scope: long,
-        meterKey: long,
-        subjectRef: long,
-        quantity: 1,
-        period: long,
         actorRef: long,
+        meterKey: long,
+        period: long,
+        quantity: 1,
         recordedAt: 0,
+        scope: long,
+        subjectRef: long,
       });
     });
     expect(
-      await t.mutation(api.mutations.pruneRecords, { before: 1, batch: 10 }),
+      await t.mutation(api.mutations.pruneRecords, { batch: 10, before: 1 }),
     ).toBe(1);
     expect(
-      await t.mutation(api.mutations.pruneSeen, { before: 1, batch: 10 }),
+      await t.mutation(api.mutations.pruneSeen, { batch: 10, before: 1 }),
     ).toBe(2);
 
     const after = await snapshot(t);
