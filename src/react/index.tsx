@@ -71,10 +71,12 @@ export function useUsage(
 /** The loading-aware view of one usage row (`undefined` while loading, `null` when none). */
 function usageView(raw: null | undefined | Usage): UsageView {
   return {
-    closed: raw?.closed ?? false,
-    count: raw?.count ?? 0,
     isLoading: raw === undefined,
     value: raw?.value ?? 0,
+    // eslint-disable-next-line perfectionist/sort-objects -- callers get this object; its key order (Object.keys, JSON.stringify) stays as released
+    count: raw?.count ?? 0,
+    // eslint-disable-next-line perfectionist/sort-objects -- callers get this object; its key order (Object.keys, JSON.stringify) stays as released
+    closed: raw?.closed ?? false,
   };
 }
 
@@ -82,10 +84,12 @@ function usageView(raw: null | undefined | Usage): UsageView {
 function limitView(view: UsageView, limit: number): UsageView {
   return {
     ...view,
-    exceeded: view.value > limit,
-    fraction: limit > 0 ? Math.min(1, view.value / limit) : 0,
     limit,
     remaining: Math.max(0, limit - view.value),
+    // eslint-disable-next-line perfectionist/sort-objects -- callers get this object; its key order (Object.keys, JSON.stringify) stays as released
+    fraction: limit > 0 ? Math.min(1, view.value / limit) : 0,
+    // eslint-disable-next-line perfectionist/sort-objects -- callers get this object; its key order (Object.keys, JSON.stringify) stays as released
+    exceeded: view.value > limit,
   };
 }
 

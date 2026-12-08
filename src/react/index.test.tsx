@@ -34,6 +34,30 @@ const listRef = "metering.listUsage" as unknown as FunctionReference<
 const args = { meter: "api", period: "p", subjectRef: "o" };
 
 describe("useUsage", () => {
+  test("keeps its runtime key order (Object.keys, JSON.stringify)", () => {
+    useQueryMock.mockReturnValue({ closed: true, count: 5, value: 8200 });
+    const plain = renderHook(() => useUsage(usageRef, args)).result.current;
+    expect(Object.keys(plain)).toEqual([
+      "isLoading",
+      "value",
+      "count",
+      "closed",
+    ]);
+    const limited = renderHook(() =>
+      useUsage(usageRef, args, { limit: 10_000 }),
+    ).result.current;
+    expect(Object.keys(limited)).toEqual([
+      "isLoading",
+      "value",
+      "count",
+      "closed",
+      "limit",
+      "remaining",
+      "fraction",
+      "exceeded",
+    ]);
+  });
+
   test("loading → isLoading true, zeros", () => {
     // A bare mock returns undefined, which is what useQuery returns while loading.
     useQueryMock.mockReset();
