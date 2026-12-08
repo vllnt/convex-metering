@@ -48,7 +48,7 @@ src/
     │                       #   verify (optionally paginated)
     └── validators.ts       # shared validators (aggregation, recordResult, limitResult, …)
 scripts/
-├── check-docs.mjs         # `pnpm check:docs`: the README/llms.txt/docs/API.md/TSDoc contract (CI)
+├── check-documentation.mjs # `pnpm check:docs`: the README/llms.txt/docs/API.md/TSDoc contract (CI)
 ├── check-package-files.mjs # `pnpm check:package`: tarball contents + shipped links (run by lint)
 ├── check-package-contents.sh # tarball allowlist/denylist gate before publish (its harness
 │                           #   test-check-package-contents.sh runs in the CI lint job)
@@ -150,7 +150,7 @@ authenticated — a caller can read/write any subject's usage, so the host MUST 
 
 ## Conventions
 
-- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by `@vllnt/eslint-config/convex`).
+- Mutations in `mutations.ts`, queries in `queries.ts` (enforced by the `convexNode` preset of `@vllnt/eslint-config`).
 - Explicit `args` + `returns` on every Convex function.
 - Concrete typed args throughout — no `v.any()` dumps (none is needed here).
 - 100% test coverage is BLOCKING (`vitest.config.mts` thresholds: statements, branches, functions, lines).
@@ -198,3 +198,10 @@ Grep old values before committing (e.g. `git grep "1.36.1"` → must be empty).
   `example/convex/_generated/ai/` (fetched as described at the top of this file).
 - Never create, edit, lint, or format generated files manually.
 - Run `pnpm codegen` to regenerate them and commit the generated output unchanged.
+
+## Foundation
+
+This package follows @vllnt/typescript and @vllnt/eslint-config strictly. Never turn off a tsconfig flag, add a
+local rule override or ignore, or use an inline eslint config to get green. A disable comment is for one line, names
+the rule and gives a reason (`// eslint-disable-next-line <rule> -- <why>`). If a rule is wrong, fix it in
+@vllnt/eslint-config. `pnpm lint` and `pnpm typecheck` pass with zero warnings.

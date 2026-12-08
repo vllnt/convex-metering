@@ -7,11 +7,13 @@
  */
 
 import { renderHook } from "@testing-library/react";
-import { describe, expect, test, vi } from "vitest";
-import type { FunctionReference } from "convex/server";
 import { useQuery } from "convex/react";
-import { useUsage, useUsageList } from "./index.js";
+import type { FunctionReference } from "convex/server";
+import { describe, expect, test, vi } from "vitest";
+
 import type { Usage, UsageEntry } from "../client/types.js";
+
+import { useUsage, useUsageList } from "./index.js";
 
 vi.mock("convex/react", () => ({ useQuery: vi.fn() }));
 const useQueryMock = vi.mocked(useQuery);
@@ -19,68 +21,121 @@ const useQueryMock = vi.mocked(useQuery);
 const usageRef = "metering.usage" as unknown as FunctionReference<
   "query",
   "public",
-  { scope?: string; meter: string; subjectRef: string; period: string },
-  Usage | null
+  { meter: string; period: string; scope?: string; subjectRef: string },
+  null | Usage
 >;
 const listRef = "metering.listUsage" as unknown as FunctionReference<
   "query",
   "public",
-  { scope?: string; meter: string; subjectRef: string },
+  { meter: string; scope?: string; subjectRef: string },
   UsageEntry[]
 >;
 
-const args = { meter: "api", subjectRef: "o", period: "p" };
+const args = { meter: "api", period: "p", subjectRef: "o" };
 
 describe("useUsage", () => {
+  test("keeps its runtime key order (Object.keys, JSON.stringify)", () => {
+    useQueryMock.mockReturnValue({ closed: true, count: 5, value: 8200 });
+    const plain = renderHook(() => useUsage(usageRef, args)).result.current;
+    expect(Object.keys(plain)).toEqual([
+      "isLoading",
+      "value",
+      "count",
+      "closed",
+    ]);
+    const limited = renderHook(() =>
+      useUsage(usageRef, args, { limit: 10_000 }),
+    ).result.current;
+    expect(Object.keys(limited)).toEqual([
+      "isLoading",
+      "value",
+      "count",
+      "closed",
+      "limit",
+      "remaining",
+      "fraction",
+      "exceeded",
+    ]);
+  });
+
   test("loading → isLoading true, zeros", () => {
-    useQueryMock.mockReturnValue(undefined);
+    // A bare mock returns undefined, which is what useQuery returns while loading.
+    useQueryMock.mockReset();
     const { result } = renderHook(() => useUsage(usageRef, args));
     expect(useQueryMock).toHaveBeenCalledWith(usageRef, args);
-    expect(result.current).toEqual({ isLoading: true, value: 0, count: 0, closed: false });
+    expect(result.current).toEqual({
+      closed: false,
+      count: 0,
+      isLoading: true,
+      value: 0,
+    });
   });
 
   test("null usage → not loading, zeros", () => {
+    // eslint-disable-next-line unicorn/no-null -- useQuery yields `null` when no rollup exists; the published type is `Usage | null`
     useQueryMock.mockReturnValue(null);
     const { result } = renderHook(() => useUsage(usageRef, args));
-    expect(result.current).toEqual({ isLoading: false, value: 0, count: 0, closed: false });
+    expect(result.current).toEqual({
+      closed: false,
+      count: 0,
+      isLoading: false,
+      value: 0,
+    });
   });
 
   test("present, no limit → raw value/count/closed", () => {
-    useQueryMock.mockReturnValue({ value: 8200, count: 5, closed: true });
+    useQueryMock.mockReturnValue({ closed: true, count: 5, value: 8200 });
     const { result } = renderHook(() => useUsage(usageRef, args));
-    expect(result.current).toEqual({ isLoading: false, value: 8200, count: 5, closed: true });
+    expect(result.current).toEqual({
+      closed: true,
+      count: 5,
+      isLoading: false,
+      value: 8200,
+    });
   });
 
   test("with a limit → derives remaining / fraction / exceeded (under)", () => {
-    useQueryMock.mockReturnValue({ value: 8200, count: 5, closed: false });
-    const { result } = renderHook(() => useUsage(usageRef, args, { limit: 10000 }));
+    useQueryMock.mockReturnValue({ closed: false, count: 5, value: 8200 });
+    const { result } = renderHook(() =>
+      useUsage(usageRef, args, { limit: 10_000 }),
+    );
     expect(result.current).toMatchObject({
-      value: 8200,
-      limit: 10000,
-      remaining: 1800,
-      fraction: 0.82,
       exceeded: false,
+      fraction: 0.82,
+      limit: 10_000,
+      remaining: 1800,
+      value: 8200,
     });
   });
 
   test("with a limit → exceeded when over", () => {
-    useQueryMock.mockReturnValue({ value: 12000, count: 9, closed: false });
-    const { result } = renderHook(() => useUsage(usageRef, args, { limit: 10000 }));
-    expect(result.current).toMatchObject({ remaining: 0, fraction: 1, exceeded: true });
+    useQueryMock.mockReturnValue({ closed: false, count: 9, value: 12_000 });
+    const { result } = renderHook(() =>
+      useUsage(usageRef, args, { limit: 10_000 }),
+    );
+    expect(result.current).toMatchObject({
+      exceeded: true,
+      fraction: 1,
+      remaining: 0,
+    });
   });
 
   test("limit of 0 → fraction 0", () => {
-    useQueryMock.mockReturnValue({ value: 5, count: 1, closed: false });
+    useQueryMock.mockReturnValue({ closed: false, count: 1, value: 5 });
     const { result } = renderHook(() => useUsage(usageRef, args, { limit: 0 }));
-    expect(result.current).toMatchObject({ fraction: 0, exceeded: true });
+    expect(result.current).toMatchObject({ exceeded: true, fraction: 0 });
   });
 });
 
 describe("useUsageList", () => {
   test("forwards to useQuery and returns its data", () => {
-    const data: UsageEntry[] = [{ period: "2026-06", value: 3, count: 2, closed: false }];
+    const data: UsageEntry[] = [
+      { closed: false, count: 2, period: "2026-06", value: 3 },
+    ];
     useQueryMock.mockReturnValue(data);
-    const { result } = renderHook(() => useUsageList(listRef, { meter: "api", subjectRef: "o" }));
+    const { result } = renderHook(() =>
+      useUsageList(listRef, { meter: "api", subjectRef: "o" }),
+    );
     expect(result.current).toBe(data);
   });
 });
@@ -92,16 +147,23 @@ describe("optional args accept an explicit undefined (exactOptionalPropertyTypes
   const limit: number | undefined = undefined as number | undefined;
 
   test("useUsage takes scope: string | undefined and { limit: number | undefined }", () => {
-    useQueryMock.mockReturnValue({ value: 1, count: 1, closed: false });
-    const usageArgs = { scope, meter: "api", subjectRef: "o", period: "p" };
-    const { result } = renderHook(() => useUsage(usageRef, usageArgs, { limit }));
+    useQueryMock.mockReturnValue({ closed: false, count: 1, value: 1 });
+    const usageArgs = { meter: "api", period: "p", scope, subjectRef: "o" };
+    const { result } = renderHook(() =>
+      useUsage(usageRef, usageArgs, { limit }),
+    );
     expect(useQueryMock).toHaveBeenCalledWith(usageRef, usageArgs);
-    expect(result.current).toEqual({ isLoading: false, value: 1, count: 1, closed: false });
+    expect(result.current).toEqual({
+      closed: false,
+      count: 1,
+      isLoading: false,
+      value: 1,
+    });
   });
 
   test("useUsageList takes scope: string | undefined", () => {
     useQueryMock.mockReturnValue([]);
-    const listArgs = { scope, meter: "api", subjectRef: "o" };
+    const listArgs = { meter: "api", scope, subjectRef: "o" };
     const { result } = renderHook(() => useUsageList(listRef, listArgs));
     expect(useQueryMock).toHaveBeenCalledWith(listRef, listArgs);
     expect(result.current).toEqual([]);

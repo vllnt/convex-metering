@@ -1,9 +1,11 @@
 import { ConvexError, v } from "convex/values";
+
+import { applyAggregation } from "../shared.js";
+
 import { api } from "./_generated/api.js";
 import type { Doc } from "./_generated/dataModel.js";
 import type { MutationCtx } from "./_generated/server.js";
 import { mutation } from "./_generated/server.js";
-import { applyAggregation } from "../shared.js";
 import { aggregation, limitResult, recordResult } from "./validators.js";
 
 /** Load a meter or throw `METER_NOT_FOUND`. */
@@ -25,29 +27,40 @@ async function loadMeter(
   return meter;
 }
 
+/** The `(scope, meter, subject, period)` a usage write or read targets. */
+type UsageTarget = {
+  meter: string;
+  period: string;
+  scope: string;
+  subjectRef: string;
+};
+
+/** A usage write: its target plus the optional idempotency key and actor. */
+type UsageWrite = UsageTarget & { actorRef?: string; idempotencyKey?: string };
+
+/** The `(scope, meter, idempotencyKey)` a `seen` ledger row is keyed by. */
+type SeenKey = { idempotencyKey?: string; meter: string; scope: string };
+
 /** The rollup for a `(scope, meter, subject, period)`, or `null`. */
 function loadRollup(
   ctx: MutationCtx,
-  scope: string,
-  meterKey: string,
-  subjectRef: string,
-  period: string,
+  target: UsageTarget,
 ): Promise<Doc<"rollups"> | null> {
   return ctx.db
     .query("rollups")
     .withIndex("by_scope_meter_subject_period", (q) =>
       q
-        .eq("scope", scope)
-        .eq("meterKey", meterKey)
-        .eq("subjectRef", subjectRef)
-        .eq("period", period),
+        .eq("scope", target.scope)
+        .eq("meterKey", target.meter)
+        .eq("subjectRef", target.subjectRef)
+        .eq("period", target.period),
     )
     .unique();
 }
 
 /** Throw `PERIOD_CLOSED` when the rollup exists and its period is frozen. */
 function guardOpen(rollup: Doc<"rollups"> | null): void {
-  if (rollup !== null && rollup.closedAt !== undefined) {
+  if (rollup?.closedAt !== undefined) {
     throw new ConvexError({
       code: "PERIOD_CLOSED",
       message: "this period is closed; record into the next open period",
@@ -69,11 +82,11 @@ function guardLength(name: string, value: unknown): void {
 }
 
 /**
- * Reject an empty string argument (a likely host bug that would silently bucket usage
- * together) or one longer than `MAX_STRING_LENGTH`.
+ * Reject an empty string argument (most often a host bug, and it would bucket usage
+ * together without notice) or one longer than `MAX_STRING_LENGTH`.
  */
-function guardStrings(fields: Record<string, unknown>): void {
-  for (const [name, value] of Object.entries(fields)) {
+function guardStrings(fields: readonly (readonly [string, unknown])[]): void {
+  for (const [name, value] of fields) {
     if (value === "") {
       throw new ConvexError({
         code: "INVALID_ARGUMENT",
@@ -81,6 +94,26 @@ function guardStrings(fields: Record<string, unknown>): void {
       });
     }
     guardLength(name, value);
+  }
+}
+
+/** Throw `INVALID_QUANTITY` unless `quantity` is a non-negative finite number. */
+function guardQuantity(quantity: number): void {
+  if (!(quantity >= 0 && Number.isFinite(quantity))) {
+    throw new ConvexError({
+      code: "INVALID_QUANTITY",
+      message: "quantity must be a non-negative finite number",
+    });
+  }
+}
+
+/** Throw `INVALID_LIMIT` unless `limit` is a non-negative finite number. */
+function guardLimit(limit: number): void {
+  if (!(limit >= 0 && Number.isFinite(limit))) {
+    throw new ConvexError({
+      code: "INVALID_LIMIT",
+      message: "limit must be a non-negative finite number",
+    });
   }
 }
 
@@ -98,7 +131,12 @@ const MAX_BATCH = 500;
 
 /** Reject batch sizes that could stall a sweep or exceed a safe transaction bound. */
 function guardBatch(batch: number): void {
-  if (!Number.isFinite(batch) || !Number.isInteger(batch) || batch < 1 || batch > MAX_BATCH) {
+  if (
+    !Number.isFinite(batch) ||
+    !Number.isInteger(batch) ||
+    batch < 1 ||
+    batch > MAX_BATCH
+  ) {
     throw new ConvexError({
       code: "INVALID_BATCH",
       message: `batch must be an integer between 1 and ${MAX_BATCH}`,
@@ -107,12 +145,8 @@ function guardBatch(batch: number): void {
 }
 
 /** Check whether an idempotency key is already present without mutating the ledger. */
-async function alreadySeen(
-  ctx: MutationCtx,
-  scope: string,
-  meterKey: string,
-  idempotencyKey: string | undefined,
-): Promise<boolean> {
+async function alreadySeen(ctx: MutationCtx, key: SeenKey): Promise<boolean> {
+  const { idempotencyKey, meter, scope } = key;
   if (idempotencyKey === undefined) {
     return false;
   }
@@ -120,10 +154,30 @@ async function alreadySeen(
     (await ctx.db
       .query("seen")
       .withIndex("by_idem", (q) =>
-        q.eq("scope", scope).eq("meterKey", meterKey).eq("idempotencyKey", idempotencyKey),
+        q
+          .eq("scope", scope)
+          .eq("meterKey", meter)
+          .eq("idempotencyKey", idempotencyKey),
       )
       .first()) !== null
   );
+}
+
+/** Add the idempotency key to the `seen` ledger; a no-op when no key is supplied. */
+async function markSeen(
+  ctx: MutationCtx,
+  key: SeenKey,
+  now: number,
+): Promise<void> {
+  const { idempotencyKey, meter, scope } = key;
+  if (idempotencyKey !== undefined) {
+    await ctx.db.insert("seen", {
+      idempotencyKey,
+      meterKey: meter,
+      scope,
+      seenAt: now,
+    });
+  }
 }
 
 /**
@@ -133,25 +187,149 @@ async function alreadySeen(
  */
 async function dedupe(
   ctx: MutationCtx,
-  scope: string,
-  meterKey: string,
-  idempotencyKey: string | undefined,
+  key: SeenKey,
   now: number,
 ): Promise<boolean> {
-  if (idempotencyKey === undefined) {
-    return false;
-  }
-  const existing = await ctx.db
-    .query("seen")
-    .withIndex("by_idem", (q) =>
-      q.eq("scope", scope).eq("meterKey", meterKey).eq("idempotencyKey", idempotencyKey),
-    )
-    .first();
-  if (existing !== null) {
+  if (await alreadySeen(ctx, key)) {
     return true;
   }
-  await ctx.db.insert("seen", { scope, meterKey, idempotencyKey, seenAt: now });
+  await markSeen(ctx, key, now);
   return false;
+}
+
+/**
+ * Check a usage write's string arguments and load its meter. An idempotency key
+ * needs a `sum` meter: a retried gauge write is not a duplicate.
+ */
+async function loadUsageMeter(
+  ctx: MutationCtx,
+  args: UsageWrite,
+): Promise<Doc<"meters">> {
+  guardStrings(Object.entries(args));
+  const meter = await loadMeter(ctx, args.scope, args.meter);
+  if (args.idempotencyKey !== undefined && meter.aggregation !== "sum") {
+    throw new ConvexError({
+      code: "IDEMPOTENCY_NOT_SUPPORTED",
+      message:
+        "idempotencyKey is only meaningful for sum meters, not max/last gauges",
+    });
+  }
+  return meter;
+}
+
+/** Check an `adjust`'s string arguments and require its meter to be a `sum` meter. */
+async function requireSumMeter(
+  ctx: MutationCtx,
+  args: UsageWrite,
+): Promise<void> {
+  guardStrings(Object.entries(args));
+  const meter = await loadMeter(ctx, args.scope, args.meter);
+  if (meter.aggregation !== "sum") {
+    throw new ConvexError({
+      code: "ADJUST_REQUIRES_SUM",
+      message: "adjust is only defined for sum meters",
+    });
+  }
+}
+
+/** Append the raw usage record for a write. */
+async function insertRecord(
+  ctx: MutationCtx,
+  write: UsageWrite & { quantity: number },
+  now: number,
+): Promise<void> {
+  await ctx.db.insert("records", {
+    meterKey: write.meter,
+    period: write.period,
+    quantity: write.quantity,
+    scope: write.scope,
+    subjectRef: write.subjectRef,
+    ...(write.idempotencyKey === undefined
+      ? {}
+      : { idempotencyKey: write.idempotencyKey }),
+    ...(write.actorRef === undefined ? {} : { actorRef: write.actorRef }),
+    recordedAt: now,
+  });
+}
+
+/** Create the rollup at `value` with one event, or advance the existing one; returns the new count. */
+async function writeRollup(
+  ctx: MutationCtx,
+  rollup: Doc<"rollups"> | null,
+  next: UsageTarget & { now: number; value: number },
+): Promise<number> {
+  const { meter, now, period, scope, subjectRef, value } = next;
+  if (rollup === null) {
+    await ctx.db.insert("rollups", {
+      count: 1,
+      meterKey: meter,
+      period,
+      scope,
+      subjectRef,
+      updatedAt: now,
+      value,
+    });
+    return 1;
+  }
+  const count = rollup.count + 1;
+  await ctx.db.patch("rollups", rollup._id, { count, updatedAt: now, value });
+  return count;
+}
+
+/** Delete every row in `rows` from `table`. */
+async function deleteRows<TTable extends "records" | "rollups">(
+  ctx: MutationCtx,
+  table: TTable,
+  rows: readonly Doc<TTable>[],
+): Promise<void> {
+  for (const row of rows) {
+    await ctx.db.delete(table, row._id);
+  }
+}
+
+/**
+ * Throw `AGGREGATION_LOCKED` when a meter's aggregation would change after a rollup
+ * exists for it.
+ */
+async function guardAggregationChange(
+  ctx: MutationCtx,
+  existing: Doc<"meters">,
+  aggregation: Doc<"meters">["aggregation"],
+): Promise<void> {
+  if (existing.aggregation === aggregation) {
+    return;
+  }
+  const firstRollup = await ctx.db
+    .query("rollups")
+    .withIndex("by_scope_meter_subject_period", (q) =>
+      q.eq("scope", existing.scope).eq("meterKey", existing.key),
+    )
+    .first();
+  if (firstRollup !== null) {
+    throw new ConvexError({
+      code: "AGGREGATION_LOCKED",
+      message:
+        "a meter's aggregation is immutable once usage exists; define a new meter key",
+    });
+  }
+}
+
+/** Apply an aggregation or unit change to an existing meter (aggregation locked once used). */
+async function updateMeter(
+  ctx: MutationCtx,
+  existing: Doc<"meters">,
+  change: Pick<Doc<"meters">, "aggregation" | "unit">,
+): Promise<void> {
+  await guardAggregationChange(ctx, existing, change.aggregation);
+  if (
+    existing.aggregation !== change.aggregation ||
+    existing.unit !== change.unit
+  ) {
+    await ctx.db.patch("meters", existing._id, {
+      aggregation: change.aggregation,
+      unit: change.unit,
+    });
+  }
 }
 
 /**
@@ -166,10 +344,12 @@ async function dedupe(
  *   after usage has been recorded — define a new meter key instead.
  */
 export const defineMeter = mutation({
-  args: { scope: v.string(), key: v.string(), aggregation, unit: v.string() },
-  returns: v.object({ created: v.boolean() }),
+  args: { aggregation, key: v.string(), scope: v.string(), unit: v.string() },
   handler: async (ctx, args) => {
-    guardStrings({ scope: args.scope, key: args.key });
+    guardStrings([
+      ["scope", args.scope],
+      ["key", args.key],
+    ]);
     guardLength("unit", args.unit);
     const existing = await ctx.db
       .query("meters")
@@ -179,37 +359,18 @@ export const defineMeter = mutation({
       .unique();
     if (existing === null) {
       await ctx.db.insert("meters", {
+        aggregation: args.aggregation,
+        createdAt: Date.now(),
         key: args.key,
         scope: args.scope,
-        aggregation: args.aggregation,
         unit: args.unit,
-        createdAt: Date.now(),
       });
       return { created: true };
     }
-    if (existing.aggregation !== args.aggregation) {
-      const firstRollup = await ctx.db
-        .query("rollups")
-        .withIndex("by_scope_meter_subject_period", (q) =>
-          q.eq("scope", args.scope).eq("meterKey", args.key),
-        )
-        .first();
-      if (firstRollup !== null) {
-        throw new ConvexError({
-          code: "AGGREGATION_LOCKED",
-          message:
-            "a meter's aggregation is immutable once usage exists; define a new meter key",
-        });
-      }
-    }
-    if (existing.aggregation !== args.aggregation || existing.unit !== args.unit) {
-      await ctx.db.patch("meters", existing._id, {
-        aggregation: args.aggregation,
-        unit: args.unit,
-      });
-    }
+    await updateMeter(ctx, existing, args);
     return { created: false };
   },
+  returns: v.object({ created: v.boolean() }),
 });
 
 /**
@@ -225,34 +386,21 @@ export const defineMeter = mutation({
  */
 export const record = mutation({
   args: {
-    scope: v.string(),
-    meter: v.string(),
-    subjectRef: v.string(),
-    quantity: v.number(),
-    period: v.string(),
-    idempotencyKey: v.optional(v.string()),
     actorRef: v.optional(v.string()),
+    idempotencyKey: v.optional(v.string()),
+    meter: v.string(),
+    period: v.string(),
+    quantity: v.number(),
+    scope: v.string(),
+    subjectRef: v.string(),
   },
-  returns: recordResult,
   handler: async (ctx, args) => {
-    if (!(args.quantity >= 0 && isFinite(args.quantity))) {
-      throw new ConvexError({
-        code: "INVALID_QUANTITY",
-        message: "quantity must be a non-negative finite number",
-      });
-    }
-    guardStrings(args);
-    const meter = await loadMeter(ctx, args.scope, args.meter);
-    if (args.idempotencyKey !== undefined && meter.aggregation !== "sum") {
-      throw new ConvexError({
-        code: "IDEMPOTENCY_NOT_SUPPORTED",
-        message: "idempotencyKey is only meaningful for sum meters, not max/last gauges",
-      });
-    }
+    guardQuantity(args.quantity);
+    const meter = await loadUsageMeter(ctx, args);
     const now = Date.now();
-    const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    if (await dedupe(ctx, args.scope, args.meter, args.idempotencyKey, now)) {
-      return { recorded: false as const, reason: "duplicate" as const };
+    const rollup = await loadRollup(ctx, args);
+    if (await dedupe(ctx, args, now)) {
+      return { reason: "duplicate" as const, recorded: false as const };
     }
     guardOpen(rollup);
     const value =
@@ -260,32 +408,11 @@ export const record = mutation({
         ? args.quantity
         : applyAggregation(meter.aggregation, rollup.value, args.quantity);
     guardFinite(value);
-    await ctx.db.insert("records", {
-      scope: args.scope,
-      meterKey: args.meter,
-      subjectRef: args.subjectRef,
-      quantity: args.quantity,
-      period: args.period,
-      ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: args.idempotencyKey }),
-      ...(args.actorRef === undefined ? {} : { actorRef: args.actorRef }),
-      recordedAt: now,
-    });
-    if (rollup === null) {
-      await ctx.db.insert("rollups", {
-        scope: args.scope,
-        meterKey: args.meter,
-        subjectRef: args.subjectRef,
-        period: args.period,
-        value,
-        count: 1,
-        updatedAt: now,
-      });
-      return { recorded: true as const, value, count: 1 };
-    }
-    const count = rollup.count + 1;
-    await ctx.db.patch("rollups", rollup._id, { value, count, updatedAt: now });
-    return { recorded: true as const, value, count };
+    await insertRecord(ctx, args, now);
+    const count = await writeRollup(ctx, rollup, { ...args, now, value });
+    return { count, recorded: true as const, value };
   },
+  returns: recordResult,
 });
 
 /**
@@ -298,90 +425,42 @@ export const record = mutation({
  */
 export const recordWithLimit = mutation({
   args: {
-    scope: v.string(),
-    meter: v.string(),
-    subjectRef: v.string(),
-    quantity: v.number(),
-    period: v.string(),
-    limit: v.number(),
-    idempotencyKey: v.optional(v.string()),
     actorRef: v.optional(v.string()),
+    idempotencyKey: v.optional(v.string()),
+    limit: v.number(),
+    meter: v.string(),
+    period: v.string(),
+    quantity: v.number(),
+    scope: v.string(),
+    subjectRef: v.string(),
   },
-  returns: limitResult,
   handler: async (ctx, args) => {
-    if (!(args.quantity >= 0 && isFinite(args.quantity))) {
-      throw new ConvexError({
-        code: "INVALID_QUANTITY",
-        message: "quantity must be a non-negative finite number",
-      });
-    }
-    if (!(args.limit >= 0 && isFinite(args.limit))) {
-      throw new ConvexError({
-        code: "INVALID_LIMIT",
-        message: "limit must be a non-negative finite number",
-      });
-    }
-    guardStrings(args);
-    const meter = await loadMeter(ctx, args.scope, args.meter);
-    if (args.idempotencyKey !== undefined && meter.aggregation !== "sum") {
-      throw new ConvexError({
-        code: "IDEMPOTENCY_NOT_SUPPORTED",
-        message: "idempotencyKey is only meaningful for sum meters, not max/last gauges",
-      });
-    }
+    guardQuantity(args.quantity);
+    guardLimit(args.limit);
+    const meter = await loadUsageMeter(ctx, args);
     const now = Date.now();
-    const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    if (await alreadySeen(ctx, args.scope, args.meter, args.idempotencyKey)) {
-      return { recorded: false as const, reason: "duplicate" as const };
+    const rollup = await loadRollup(ctx, args);
+    if (await alreadySeen(ctx, args)) {
+      return { reason: "duplicate" as const, recorded: false as const };
     }
     guardOpen(rollup);
     const base = rollup?.value ?? 0;
     const projected = applyAggregation(meter.aggregation, base, args.quantity);
     if (projected > args.limit) {
       return {
-        recorded: false as const,
-        reason: "limit_exceeded" as const,
-        value: base,
         limit: args.limit,
+        reason: "limit_exceeded" as const,
+        recorded: false as const,
+        value: base,
       };
     }
-    if (args.idempotencyKey !== undefined) {
-      await ctx.db.insert("seen", {
-        scope: args.scope,
-        meterKey: args.meter,
-        idempotencyKey: args.idempotencyKey,
-        seenAt: now,
-      });
-    }
-    await ctx.db.insert("records", {
-      scope: args.scope,
-      meterKey: args.meter,
-      subjectRef: args.subjectRef,
-      quantity: args.quantity,
-      period: args.period,
-      ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: args.idempotencyKey }),
-      ...(args.actorRef === undefined ? {} : { actorRef: args.actorRef }),
-      recordedAt: now,
-    });
-    if (rollup === null) {
-      await ctx.db.insert("rollups", {
-        scope: args.scope,
-        meterKey: args.meter,
-        subjectRef: args.subjectRef,
-        period: args.period,
-        value: projected,
-        count: 1,
-        updatedAt: now,
-      });
-      return { recorded: true as const, value: projected, count: 1 };
-    }
-    await ctx.db.patch("rollups", rollup._id, {
-      value: projected,
-      count: rollup.count + 1,
-      updatedAt: now,
-    });
-    return { recorded: true as const, value: projected, count: rollup.count + 1 };
+    await markSeen(ctx, args, now);
+    await insertRecord(ctx, args, now);
+    const next = { ...args, now, value: projected };
+    const count = await writeRollup(ctx, rollup, next);
+    return { count, recorded: true as const, value: projected };
   },
+  returns: limitResult,
 });
 
 /**
@@ -397,77 +476,45 @@ export const recordWithLimit = mutation({
  */
 export const adjust = mutation({
   args: {
-    scope: v.string(),
-    meter: v.string(),
-    subjectRef: v.string(),
-    delta: v.number(),
-    period: v.string(),
-    idempotencyKey: v.optional(v.string()),
     actorRef: v.optional(v.string()),
+    delta: v.number(),
+    idempotencyKey: v.optional(v.string()),
+    meter: v.string(),
+    period: v.string(),
+    scope: v.string(),
+    subjectRef: v.string(),
   },
-  returns: recordResult,
   handler: async (ctx, args) => {
-    if (!isFinite(args.delta)) {
+    if (!Number.isFinite(args.delta)) {
       throw new ConvexError({
         code: "INVALID_QUANTITY",
         message: "delta must be a finite number",
       });
     }
-    guardStrings(args);
-    const meter = await loadMeter(ctx, args.scope, args.meter);
-    if (meter.aggregation !== "sum") {
-      throw new ConvexError({
-        code: "ADJUST_REQUIRES_SUM",
-        message: "adjust is only defined for sum meters",
-      });
-    }
+    await requireSumMeter(ctx, args);
     const now = Date.now();
-    const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
-    if (await dedupe(ctx, args.scope, args.meter, args.idempotencyKey, now)) {
-      return { recorded: false as const, reason: "duplicate" as const };
+    const rollup = await loadRollup(ctx, args);
+    if (await dedupe(ctx, args, now)) {
+      return { reason: "duplicate" as const, recorded: false as const };
     }
     guardOpen(rollup);
-    const newValue = (rollup?.value ?? 0) + args.delta;
-    guardFinite(newValue);
-    if (newValue < 0) {
+    const value = (rollup?.value ?? 0) + args.delta;
+    guardFinite(value);
+    if (value < 0) {
       throw new ConvexError({
         code: "ADJUST_BELOW_ZERO",
         message: "the adjustment would make the rollup negative",
       });
     }
-    await ctx.db.insert("records", {
-      scope: args.scope,
-      meterKey: args.meter,
-      subjectRef: args.subjectRef,
-      quantity: args.delta,
-      period: args.period,
-      ...(args.idempotencyKey === undefined ? {} : { idempotencyKey: args.idempotencyKey }),
-      ...(args.actorRef === undefined ? {} : { actorRef: args.actorRef }),
-      recordedAt: now,
-    });
-    if (rollup === null) {
-      await ctx.db.insert("rollups", {
-        scope: args.scope,
-        meterKey: args.meter,
-        subjectRef: args.subjectRef,
-        period: args.period,
-        value: newValue,
-        count: 1,
-        updatedAt: now,
-      });
-      return { recorded: true as const, value: newValue, count: 1 };
-    }
-    await ctx.db.patch("rollups", rollup._id, {
-      value: newValue,
-      count: rollup.count + 1,
-      updatedAt: now,
-    });
-    return { recorded: true as const, value: newValue, count: rollup.count + 1 };
+    await insertRecord(ctx, { ...args, quantity: args.delta }, now);
+    const count = await writeRollup(ctx, rollup, { ...args, now, value });
+    return { count, recorded: true as const, value };
   },
+  returns: recordResult,
 });
 
 /**
- * Freeze a `(meter, subject, period)` so a late event can't silently restate the
+ * Freeze a `(meter, subject, period)` so a late event can't restate the
  * invoiced number (`record`/`adjust`/`recordWithLimit` into it throw
  * `PERIOD_CLOSED`, but a retry of an already-seen `idempotencyKey` still returns
  * `duplicate`); `reset`/`eraseSubject` still delete it. Returns `false` when
@@ -475,14 +522,13 @@ export const adjust = mutation({
  */
 export const closePeriod = mutation({
   args: {
-    scope: v.string(),
     meter: v.string(),
-    subjectRef: v.string(),
     period: v.string(),
+    scope: v.string(),
+    subjectRef: v.string(),
   },
-  returns: v.boolean(),
   handler: async (ctx, args) => {
-    const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
+    const rollup = await loadRollup(ctx, args);
     if (rollup === null) {
       return false;
     }
@@ -492,6 +538,7 @@ export const closePeriod = mutation({
     await ctx.db.patch("rollups", rollup._id, { closedAt: Date.now() });
     return true;
   },
+  returns: v.boolean(),
 });
 
 /**
@@ -502,13 +549,12 @@ export const closePeriod = mutation({
  */
 export const reset = mutation({
   args: {
-    scope: v.string(),
-    meter: v.string(),
-    subjectRef: v.string(),
-    period: v.string(),
     batch: v.number(),
+    meter: v.string(),
+    period: v.string(),
+    scope: v.string(),
+    subjectRef: v.string(),
   },
-  returns: v.number(),
   handler: async (ctx, args) => {
     guardBatch(args.batch);
     const records = await ctx.db
@@ -521,25 +567,24 @@ export const reset = mutation({
           .eq("period", args.period),
       )
       .take(args.batch);
-    for (const row of records) {
-      await ctx.db.delete("records", row._id);
-    }
+    await deleteRows(ctx, "records", records);
     if (records.length === args.batch) {
       await ctx.scheduler.runAfter(0, api.mutations.reset, {
-        scope: args.scope,
-        meter: args.meter,
-        subjectRef: args.subjectRef,
-        period: args.period,
         batch: args.batch,
+        meter: args.meter,
+        period: args.period,
+        scope: args.scope,
+        subjectRef: args.subjectRef,
       });
       return records.length;
     }
-    const rollup = await loadRollup(ctx, args.scope, args.meter, args.subjectRef, args.period);
+    const rollup = await loadRollup(ctx, args);
     if (rollup !== null) {
       await ctx.db.delete("rollups", rollup._id);
     }
     return records.length;
   },
+  returns: v.number(),
 });
 
 /**
@@ -549,40 +594,33 @@ export const reset = mutation({
  * no subject PII) is left intact.
  */
 export const eraseSubject = mutation({
-  args: { scope: v.string(), subjectRef: v.string(), batch: v.number() },
-  returns: v.number(),
+  args: { batch: v.number(), scope: v.string(), subjectRef: v.string() },
   handler: async (ctx, args) => {
     guardBatch(args.batch);
-    let removed = 0;
     const records = await ctx.db
       .query("records")
       .withIndex("by_scope_subject", (q) =>
         q.eq("scope", args.scope).eq("subjectRef", args.subjectRef),
       )
       .take(args.batch);
-    for (const row of records) {
-      await ctx.db.delete("records", row._id);
-      removed++;
-    }
+    await deleteRows(ctx, "records", records);
     const rollups = await ctx.db
       .query("rollups")
       .withIndex("by_scope_subject", (q) =>
         q.eq("scope", args.scope).eq("subjectRef", args.subjectRef),
       )
       .take(args.batch);
-    for (const row of rollups) {
-      await ctx.db.delete("rollups", row._id);
-      removed++;
-    }
+    await deleteRows(ctx, "rollups", rollups);
     if (records.length === args.batch || rollups.length === args.batch) {
       await ctx.scheduler.runAfter(0, api.mutations.eraseSubject, {
+        batch: args.batch,
         scope: args.scope,
         subjectRef: args.subjectRef,
-        batch: args.batch,
       });
     }
-    return removed;
+    return records.length + rollups.length;
   },
+  returns: v.number(),
 });
 
 /**
@@ -592,12 +630,14 @@ export const eraseSubject = mutation({
  * self-rescheduling. Returns the count removed this pass.
  */
 export const pruneRecords = mutation({
-  args: { before: v.number(), batch: v.number() },
-  returns: v.number(),
+  args: { batch: v.number(), before: v.number() },
   handler: async (ctx, args) => {
     guardBatch(args.batch);
     if (!Number.isFinite(args.before)) {
-      throw new ConvexError({ code: "INVALID_BEFORE", message: "before must be finite" });
+      throw new ConvexError({
+        code: "INVALID_BEFORE",
+        message: "before must be finite",
+      });
     }
     const stale = await ctx.db
       .query("records")
@@ -608,12 +648,13 @@ export const pruneRecords = mutation({
     }
     if (stale.length === args.batch) {
       await ctx.scheduler.runAfter(0, api.mutations.pruneRecords, {
-        before: args.before,
         batch: args.batch,
+        before: args.before,
       });
     }
     return stale.length;
   },
+  returns: v.number(),
 });
 
 /**
@@ -622,12 +663,14 @@ export const pruneRecords = mutation({
  * re-opens its replay. Bounded + self-rescheduling. Returns the count removed.
  */
 export const pruneSeen = mutation({
-  args: { before: v.number(), batch: v.number() },
-  returns: v.number(),
+  args: { batch: v.number(), before: v.number() },
   handler: async (ctx, args) => {
     guardBatch(args.batch);
     if (!Number.isFinite(args.before)) {
-      throw new ConvexError({ code: "INVALID_BEFORE", message: "before must be finite" });
+      throw new ConvexError({
+        code: "INVALID_BEFORE",
+        message: "before must be finite",
+      });
     }
     const stale = await ctx.db
       .query("seen")
@@ -638,10 +681,11 @@ export const pruneSeen = mutation({
     }
     if (stale.length === args.batch) {
       await ctx.scheduler.runAfter(0, api.mutations.pruneSeen, {
-        before: args.before,
         batch: args.batch,
+        before: args.before,
       });
     }
     return stale.length;
   },
+  returns: v.number(),
 });

@@ -15,13 +15,13 @@ export const aggregation = v.union(
  */
 export const recordResult = v.union(
   v.object({
+    count: v.number(),
     recorded: v.literal(true),
     value: v.number(),
-    count: v.number(),
   }),
   v.object({
-    recorded: v.literal(false),
     reason: v.literal("duplicate"),
+    recorded: v.literal(false),
   }),
 );
 
@@ -31,69 +31,69 @@ export const recordResult = v.union(
  */
 export const limitResult = v.union(
   v.object({
+    count: v.number(),
     recorded: v.literal(true),
     value: v.number(),
-    count: v.number(),
   }),
   v.object({
-    recorded: v.literal(false),
     reason: v.literal("duplicate"),
+    recorded: v.literal(false),
   }),
   v.object({
-    recorded: v.literal(false),
-    reason: v.literal("limit_exceeded"),
-    value: v.number(),
     limit: v.number(),
+    reason: v.literal("limit_exceeded"),
+    recorded: v.literal(false),
+    value: v.number(),
   }),
 );
 
 /** Projection of a meter definition returned by `getMeter` / `listMeters`. */
-export const meterDef = v.object({
+export const meterDefinition = v.object({
+  aggregation,
+  createdAt: v.number(),
   key: v.string(),
   scope: v.string(),
-  aggregation,
   unit: v.string(),
-  createdAt: v.number(),
 });
 
 /** A subject's rolled-up usage for one period, returned by `usage`. */
 export const usageProjection = v.object({
-  value: v.number(),
-  count: v.number(),
   /** True once the period has been closed (frozen) for billing. */
   closed: v.boolean(),
+  count: v.number(),
+  value: v.number(),
 });
 
 /** A subject's usage for a single period, returned in the `listUsage` array. */
 export const usageEntry = v.object({
+  closed: v.boolean(),
+  count: v.number(),
   period: v.string(),
   value: v.number(),
-  count: v.number(),
-  closed: v.boolean(),
 });
 
 /** A subject's usage on one meter+period, returned in the `listSubjectUsage` array. */
 export const subjectUsageEntry = v.object({
+  closed: v.boolean(),
+  count: v.number(),
   meter: v.string(),
   period: v.string(),
   value: v.number(),
-  count: v.number(),
-  closed: v.boolean(),
 });
 
 /**
  * Result of `verify` — reconciliation of the materialized rollup against the
- * surviving raw records. `consistent` is `rollupValue === recomputedValue`; it is
+ * surviving raw records. `consistent` is `rollupValue === recomputedValue`, and is
  * complete only when the full record history survives (`recordsRemaining > 0`
  * alone does not rule out partial pruning). A paginated call (`paginationOpts`)
  * also returns `isDone` and `continueCursor`.
  */
 export const verifyResult = v.object({
-  rollupValue: v.number(),
-  rollupCount: v.number(),
+  consistent: v.boolean(),
+  continueCursor: v.optional(v.string()),
+  isDone: v.optional(v.boolean()),
   recomputedValue: v.number(),
   recordsRemaining: v.number(),
-  consistent: v.boolean(),
-  isDone: v.optional(v.boolean()),
-  continueCursor: v.optional(v.string()),
+  rollupCount: v.number(),
+  rollupValue: v.number(),
 });
